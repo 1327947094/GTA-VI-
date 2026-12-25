@@ -1,0 +1,33 @@
+# ==== 构建产物 / 可再生成的依赖 ====
+/target/
+/bin/
+/VeyraSub.exe
+/dist/
+*.exe
+*.dll
+*.pyd
+*.pdb
+*.ilk
+*.zip
+
+# ==== 本地运行状态、缓存与日志（不随源码分发）====
+/.cache/
+/config/
+/config.json
+/logs/
+*.log
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+
+# ==== 内置运行时：二进制与资源清单不入库，只保留 gamesub 的 Python 源码 ====
+/runtime/*
+!/runtime/app/
+/runtime/app/*
+!/runtime/app/gamesub/
+/runtime/app/gamesub/**/__pycache__/
+
+# ==== 本地构建的 macOS 运行时/应用 ====
+/runtime-macos/
+/dist-macos/

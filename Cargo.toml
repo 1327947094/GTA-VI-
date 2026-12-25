@@ -1,0 +1,89 @@
+[package]
+name = "veyrasub"
+version = "0.6.1"
+edition = "2024"
+description = "VeyraSub desktop app and external subtitle core overlay for Veyra GameSub local fingerprints"
+license = "GPL-3.0-or-later"
+# Two explicit entry points: the console core/CLI (`veyrasub-core`) and the
+# windowed desktop app (`veyrasub`). Don't auto-discover bins.
+autobins = false
+
+[[bin]]
+name = "veyrasub-core"
+path = "src/main.rs"
+
+[[bin]]
+name = "veyrasub"
+path = "src/bin/veyrasub.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-numerics = "0.3"
+windows-core = "0.62"
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_System_Console",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_System_Performance",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Devices_FunctionDiscovery",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# macOS 原生层：全部用 objc2 系列绑定在 Rust 内实现（无 Swift/ObjC 中间层）。
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "std", "NSAlert", "NSAnimationContext", "NSAppearance", "NSApplication", "NSAttributedString",
+    "NSBezierPath", "NSBitmapImageRep", "NSBox", "NSButton", "NSClipView", "NSColor", "NSColorSpace",
+    "NSColorWell", "NSControl", "NSCursor", "NSEvent", "NSFont", "NSFontDescriptor", "NSFontManager",
+    "NSGradient", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView",
+    "NSLayoutAnchor", "NSLayoutConstraint", "NSLayoutGuide", "NSLayoutManager", "NSLevelIndicator",
+    "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem",
+    "NSPopUpButton", "NSProgressIndicator", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen",
+    "NSScrollView", "NSSearchField", "NSSegmentedControl", "NSShadow", "NSSlider", "NSStackView",
+    "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSSwitch", "NSTabView", "NSTabViewItem", "NSTextContainer",
+    "NSTextField", "NSTextStorage", "NSTextView", "NSTrackingArea", "NSTypesetter", "NSView",
+    "NSViewController", "NSWindow", "NSWindowController", "NSWorkspace", "NSStringDrawing",
+    "objc2-core-foundation", "objc2-core-graphics", "libc",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std", "NSArray", "NSAttributedString", "NSBundle", "NSCharacterSet", "NSData", "NSDate",
+    "NSDateFormatter", "NSDictionary", "NSEnumerator", "NSError", "NSFileManager", "NSFormatter",
+    "NSGeometry", "NSIndexSet", "NSLocale", "NSLock", "NSNotification", "NSNull",
+    "NSObject", "NSProcessInfo", "NSRange", "NSRegularExpression", "NSRunLoop", "NSSet", "NSString",
+    "NSThread", "NSTimer", "NSTimeZone", "NSURL", "NSUserDefaults", "NSValue", "NSZone",
+] }
+objc2-core-foundation = "=0.3.2"
+objc2-core-graphics = "=0.3.2"
+objc2-core-text = "=0.3.2"
+objc2-core-audio = "=0.3.2"
+objc2-core-audio-types = "=0.3.2"
+objc2-carbon = "=0.3.2"
+block2 = "=0.6.2"
+libc = "0.2"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+panic = "abort"

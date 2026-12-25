@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="VeyraSub">
+  <title>VeyraSub</title>
+  <desc>Deep ink-blue rounded tile with a warm gold V and two short subtitle bars.</desc>
+  <defs>
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="256" y1="16" x2="256" y2="496">
+      <stop offset="0%" stop-color="#1C2C47"/>
+      <stop offset="50%" stop-color="#101B2E"/>
+      <stop offset="100%" stop-color="#080D17"/>
+    </linearGradient>
+    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="256" cy="200" r="200">
+      <stop offset="0%" stop-color="#FFC15A" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#FFB84D" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFB84D" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="256" y1="17.7" x2="256" y2="494.3">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.2"/>
+      <stop offset="45%" stop-color="#B7C8E6" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.035"/>
+    </linearGradient>
+    <linearGradient id="vGold" gradientUnits="userSpaceOnUse" x1="256" y1="64" x2="256" y2="312">
+      <stop offset="0%" stop-color="#FFE0A6"/>
+      <stop offset="42%" stop-color="#FFC15A"/>
+      <stop offset="100%" stop-color="#F0B04A"/>
+    </linearGradient>
+    <linearGradient id="lineWarm" gradientUnits="userSpaceOnUse" x1="160" y1="368" x2="352" y2="368">
+      <stop offset="0%" stop-color="#FFE0A6"/>
+      <stop offset="50%" stop-color="#FFC15A"/>
+      <stop offset="100%" stop-color="#F1AE45"/>
+    </linearGradient>
+    <clipPath id="baseClip">
+      <rect x="16" y="16" width="480" height="480" rx="112" ry="112"/>
+    </clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" ry="112" fill="url(#bg)"/>
+  <g clip-path="url(#baseClip)">
+    <circle cx="256" cy="200" r="200" fill="url(#glow)"/>
+  </g>
+  <rect x="19" y="19" width="474" height="474" rx="109" ry="109" fill="none" stroke="url(#edge)" stroke-width="2.6"/>
+  <path d="M112 64 H212 L256 248 L300 64 H400 L310 312 H202 Z" fill="url(#vGold)"/>
+  <rect x="160" y="352" width="192" height="32" rx="16" ry="16" fill="url(#lineWarm)"/>
+  <rect x="192" y="416" width="128" height="32" rx="16" ry="16" fill="#D4A862"/>
+</svg>
