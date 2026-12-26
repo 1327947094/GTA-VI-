@@ -306,6 +306,29 @@ fn kind_from_hit(id: &str) -> Option<config::RegionKey> {
     id.strip_prefix("main.kind.").and_then(config::RegionKey::from_kind_key)
 }
 
+/// 主窗口动作行里的识别模式预设按钮：`main.preset.music|game`。
+fn preset_hit_id(preset: config::RecognitionPreset) -> &'static str {
+    match preset {
+        config::RecognitionPreset::Music => "main.preset.music",
+        config::RecognitionPreset::Game => "main.preset.game",
+    }
+}
+
+fn preset_from_hit(id: &str) -> Option<config::RecognitionPreset> {
+    match id {
+        "main.preset.music" => Some(config::RecognitionPreset::Music),
+        "main.preset.game" => Some(config::RecognitionPreset::Game),
+        _ => None,
+    }
+}
+
+fn preset_rect(preset: config::RecognitionPreset) -> (f32, f32, f32, f32) {
+    match preset {
+        config::RecognitionPreset::Music => theme::BTN_PRESET_MUSIC,
+        config::RecognitionPreset::Game => theme::BTN_PRESET_GAME,
+    }
+}
+
 /// Chinese label shown on the chip; the same names are used by the editor
 /// and the settings page for the four regions.
 fn kind_label(key: config::RegionKey) -> &'static str {
@@ -1088,6 +1111,21 @@ fn build_hits(ctx: &AppCtx) -> Vec<Hit> {
         && !exiting
         && !ctx.editor_open
         && ctx.resource_import.is_none();
+    // 识别模式预设：与下方类别芯片同一套可编辑门控（仅静止时），始终显示，
+    // 不可用时置灰；点击后直接改写 enabled_kinds 并保存，与编辑器里选预设等价。
+    let active_preset = ctx.config.recognition_preset();
+    for preset in [config::RecognitionPreset::Music, config::RecognitionPreset::Game] {
+        hits.push(scaled_hit(
+            preset_hit_id(preset),
+            preset_rect(preset),
+            s,
+            preset.label(),
+            "segment",
+            None,
+            Some(active_preset == Some(preset)),
+            !resources_enabled,
+        ));
+    }
     hits.push(scaled_hit(
         "main.resources.choose",
         theme::RESOURCES_CHOOSE,
@@ -1681,6 +1719,29 @@ fn draw_frame(
             draw::draw_text(rt, dwrite, label, start_x + slot + gap, y, tw + 2.0 * s, bh, font, theme::AMBER_DISABLED_TEXT, draw::ALIGN_LEFT, true);
         }
     }
+    // 识别模式预设：与识别区域编辑器底部的预设胶囊同款样式，当前配置恰好
+    // 等于某个预设时高亮；不可编辑（运行中/导入中/编辑器打开）时整体变暗。
+    {
+        let presets_enabled = matches!(status, BackendStatus::Idle | BackendStatus::Error(_))
+            && !exiting
+            && !ctx.editor_open
+            && ctx.resource_import.is_none();
+        let active_preset = ctx.config.recognition_preset();
+        for preset in [config::RecognitionPreset::Music, config::RecognitionPreset::Game] {
+            let (x, y, bw, bh) = phys(preset_rect(preset), s);
+            let active = active_preset == Some(preset);
+            let hov = presets_enabled && hover(preset_hit_id(preset));
+            let dim = if presets_enabled { 1.0 } else { 0.42 };
+            let tint = if active { theme::AMBER } else { theme::TEXT1 };
+            let bg_a = if active { 0.17 } else if hov { 0.12 } else { 0.04 };
+            let bd_a = if active { 0.48 } else if hov { 0.22 } else { 0.12 };
+            let ink = if active { theme::AMBER_TEXT } else { theme::TEXT1 };
+            let font = if active { draw::bold(13.0 * s) } else { draw::reg(13.0 * s) };
+            draw::fill_rr(rt, x, y, bw, bh, 16.0 * s, theme::with_a(tint, bg_a * dim));
+            draw::stroke_rr(rt, x, y, bw, bh, 16.0 * s, theme::with_a(tint, bd_a * dim), 1.0 * s);
+            draw::draw_text(rt, dwrite, preset.label(), x, y, bw, bh, font, theme::with_a(ink, dim), draw::ALIGN_CENTER, true);
+        }
+    }
     {
         let (x, y, bw, bh) = phys(theme::BTN_SETTINGS, s);
         let enabled = settings_enabled;
@@ -2163,6 +2224,8 @@ fn on_lbutton_down(hwnd: HWND, lparam: LPARAM) {
                     _ => {
                         if let Some(key) = kind_from_hit(&id) {
                             toggle_kind(hwnd, key);
+                        } else if let Some(preset) = preset_from_hit(&id) {
+                            set_preset(hwnd, preset);
                         }
                     }
                 }
@@ -2294,6 +2357,34 @@ fn toggle_kind(hwnd: HWND, key: config::RegionKey) {
     if let Err(err) = config::save(&path, &cfg) {
         with_ctx(|ctx| {
             ctx.local_error = Some(format!("保存识别类别失败：{err}"));
+        });
+    } else {
+        let stamp = file_stamp(&path);
+        with_ctx(|ctx| {
+            ctx.config = cfg;
+            ctx.local_error = None;
+            ctx.config_stamp = stamp;
+        });
+    }
+    let _ = with_ctx(sync_ui);
+    invalidate(hwnd);
+}
+
+/// 主窗口直接切换识别模式预设（音乐模式 / 游戏模式）：只改 enabled_kinds
+/// 并保存，和设置里选同一个预设等价；运行中不可编辑（与类别芯片同一门控）。
+fn set_preset(hwnd: HWND, preset: config::RecognitionPreset) {
+    if !with_ctx(|ctx| resources_editable(ctx)) {
+        return;
+    }
+    let next: Vec<String> = preset.kinds().iter().map(|k| k.to_string()).collect();
+    if with_ctx(|ctx| ctx.config.enabled_kinds == next) {
+        return;
+    }
+    let (path, mut cfg) = with_ctx(|ctx| (ctx.config_path.clone(), ctx.config.clone()));
+    cfg.enabled_kinds = next;
+    if let Err(err) = config::save(&path, &cfg) {
+        with_ctx(|ctx| {
+            ctx.local_error = Some(format!("保存识别模式失败：{err}"));
         });
     } else {
         let stamp = file_stamp(&path);
@@ -3043,5 +3134,39 @@ mod tests {
         // icon slot (16) + gap (8) + five CJK glyphs at 14 px must fit with padding
         let needed = 16.0 + 8.0 + 5.0 * 14.0;
         assert!(needed < tw - 10.0, "label needs {needed} px, button is {tw}");
+    }
+
+    #[test]
+    fn preset_buttons_sit_between_main_and_settings() {
+        use config::RecognitionPreset as P;
+        let (mx, my, mw, mh) = theme::BTN_MAIN;
+        let (ux, uy, uw, uh) = theme::BTN_PRESET_MUSIC;
+        let (gx, gy, gw, gh) = theme::BTN_PRESET_GAME;
+        let (sx, sy, sw, sh) = theme::BTN_SETTINGS;
+        for (x, y, w, h) in [(ux, uy, uw, uh), (gx, gy, gw, gh), (sx, sy, sw, sh)] {
+            assert_eq!(y, my);
+            assert_eq!(h, mh);
+            assert!(x >= mx + mw && x + w <= theme::LOGICAL_W);
+        }
+        assert_eq!(ux, mx + mw + 12.0, "12 px gap after the primary button");
+        assert_eq!(gx, ux + uw + 8.0, "8 px gap between the two presets");
+        assert_eq!(sx, gx + gw + 12.0, "settings follows the presets");
+        assert!(sx + sw < theme::BTN_TRAY.0, "presets/settings must not reach the tray button");
+        // 四个 13 px 汉字必须放得下（左右各留至少 5 px）
+        for w in [uw, gw] {
+            assert!(4.0 * 13.0 < w - 10.0, "label needs 52 px, button is {w}");
+        }
+        assert_eq!(preset_hit_id(P::Music), "main.preset.music");
+        assert_eq!(preset_hit_id(P::Game), "main.preset.game");
+        assert_eq!(preset_from_hit("main.preset.music"), Some(P::Music));
+        assert_eq!(preset_from_hit("main.preset.game"), Some(P::Game));
+        assert_eq!(preset_from_hit("main.preset.radio"), None);
+        assert_eq!(preset_from_hit("main.settings"), None);
+        // 预设与配置里的 enabled_kinds 互相推导
+        let mut cfg = config::Config::default();
+        cfg.enabled_kinds = P::Music.kinds().iter().map(|k| k.to_string()).collect();
+        assert_eq!(cfg.recognition_preset(), Some(P::Music));
+        cfg.enabled_kinds = P::Game.kinds().iter().map(|k| k.to_string()).collect();
+        assert_eq!(cfg.recognition_preset(), Some(P::Game));
     }
 }

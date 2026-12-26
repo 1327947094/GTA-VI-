@@ -210,6 +210,29 @@ fn kind_from_hit(id: &str) -> Option<config::RegionKey> {
     id.strip_prefix("main.kind.").and_then(config::RegionKey::from_kind_key)
 }
 
+/// 主窗口动作行里的识别模式预设按钮：`main.preset.music|game`。
+fn preset_hit_id(preset: config::RecognitionPreset) -> &'static str {
+    match preset {
+        config::RecognitionPreset::Music => "main.preset.music",
+        config::RecognitionPreset::Game => "main.preset.game",
+    }
+}
+
+fn preset_from_hit(id: &str) -> Option<config::RecognitionPreset> {
+    match id {
+        "main.preset.music" => Some(config::RecognitionPreset::Music),
+        "main.preset.game" => Some(config::RecognitionPreset::Game),
+        _ => None,
+    }
+}
+
+fn preset_rect(preset: config::RecognitionPreset) -> (f32, f32, f32, f32) {
+    match preset {
+        config::RecognitionPreset::Music => theme::BTN_PRESET_MUSIC,
+        config::RecognitionPreset::Game => theme::BTN_PRESET_GAME,
+    }
+}
+
 /// Chinese label shown on the chip; the same names are used by the editor
 /// and the settings page for the four regions.
 fn kind_label(key: config::RegionKey) -> &'static str {
@@ -850,6 +873,21 @@ fn build_hits(ctx: &AppCtx) -> Vec<Hit> {
         && !exiting
         && !ctx.editor_open
         && ctx.resource_import.is_none();
+    // 识别模式预设：与下方类别芯片同一套可编辑门控（仅静止时），始终显示，
+    // 不可用时置灰；点击后直接改写 enabled_kinds 并保存，与编辑器里选预设等价。
+    let active_preset = ctx.config.recognition_preset();
+    for preset in [config::RecognitionPreset::Music, config::RecognitionPreset::Game] {
+        hits.push(scaled_hit(
+            preset_hit_id(preset),
+            preset_rect(preset),
+            s,
+            preset.label(),
+            "segment",
+            None,
+            Some(active_preset == Some(preset)),
+            !resources_enabled,
+        ));
+    }
     hits.push(scaled_hit(
         "main.resources.choose",
         theme::RESOURCES_CHOOSE,
@@ -1212,6 +1250,8 @@ fn on_lbutton_down(win: &MacWindow, x: f32, y: f32) {
                     _ => {
                         if let Some(key) = kind_from_hit(&id) {
                             toggle_kind(win, key);
+                        } else if let Some(preset) = preset_from_hit(&id) {
+                            set_preset(win, preset);
                         }
                     }
                 }
@@ -1351,6 +1391,33 @@ fn toggle_kind(win: &MacWindow, key: config::RegionKey) {
     if let Err(err) = config::save(&path, &cfg) {
         with_ctx(|ctx| {
             ctx.local_error = Some(format!("保存识别类别失败：{err}"));
+        });
+    } else {
+        let stamp = file_stamp(&path);
+        with_ctx(|ctx| {
+            ctx.config = cfg;
+            ctx.local_error = None;
+            ctx.config_stamp = stamp;
+        });
+    }
+    redraw(win);
+}
+
+/// 主窗口直接切换识别模式预设（音乐模式 / 游戏模式）：只改 enabled_kinds
+/// 并保存，和设置里选同一个预设等价；运行中不可编辑（与类别芯片同一门控）。
+fn set_preset(win: &MacWindow, preset: config::RecognitionPreset) {
+    if !with_ctx(|ctx| resources_editable(ctx)) {
+        return;
+    }
+    let next: Vec<String> = preset.kinds().iter().map(|k| k.to_string()).collect();
+    if with_ctx(|ctx| ctx.config.enabled_kinds == next) {
+        return;
+    }
+    let (path, mut cfg) = with_ctx(|ctx| (ctx.config_path.clone(), ctx.config.clone()));
+    cfg.enabled_kinds = next;
+    if let Err(err) = config::save(&path, &cfg) {
+        with_ctx(|ctx| {
+            ctx.local_error = Some(format!("保存识别模式失败：{err}"));
         });
     } else {
         let stamp = file_stamp(&path);

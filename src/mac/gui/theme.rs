@@ -162,7 +162,12 @@ pub const DEVICE_VISIBLE_ROWS: usize = 6;
 
 // Action row (logical).
 pub const BTN_MAIN: (f32, f32, f32, f32) = (36.0, 322.0, 184.0, 58.0);
-pub const BTN_SETTINGS: (f32, f32, f32, f32) = (232.0, 322.0, 132.0, 58.0);
+/// 识别模式预设，紧挨在“设置”左边、主按钮右边：音乐模式 / 游戏模式。
+/// 96 x 58 能放下四个 13 px 汉字，并留出左右各约 22 px 的边距。
+pub const BTN_PRESET_MUSIC: (f32, f32, f32, f32) = (232.0, 322.0, 96.0, 58.0);
+pub const BTN_PRESET_GAME: (f32, f32, f32, f32) = (336.0, 322.0, 96.0, 58.0);
+/// “设置”排在两个模式按钮之后（与上一个按钮间距 12 px）。
+pub const BTN_SETTINGS: (f32, f32, f32, f32) = (444.0, 322.0, 132.0, 58.0);
 pub const BTN_EXIT: (f32, f32, f32, f32) = (896.0, 322.0, 108.0, 58.0);
 /// "隐藏到托盘" sits directly left of the exit button with a 12 px gap and
 /// shares its height/baseline. 128 x 58 fits the 16 px tray glyph, a 9 px gap

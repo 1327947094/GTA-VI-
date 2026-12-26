@@ -9,7 +9,7 @@ use super::super::draw::{self, Target};
 use super::super::theme::{self, Color};
 use super::{
     device_label_text, dropdown_geom, error_bar, is_default_selected, kind_hit_id, kind_label, phys,
-    AppCtx, DropdownGeom,
+    preset_hit_id, preset_rect, AppCtx, DropdownGeom,
 };
 use crate::{config, resources};
 
@@ -297,6 +297,29 @@ pub(super) fn draw_frame(
             draw::stroke_rr(rt, x, y, bw, bh, 16.0 * s, theme::with_a(theme::AMBER, 0.22), 1.0 * s);
             draw_spinner(rt, icon_cx, cy, 6.5 * s, 1.8 * s, spin, theme::AMBER_DISABLED_TEXT, theme::with_a(theme::AMBER_DISABLED_TEXT, 0.22));
             draw::draw_text(rt, label, start_x + slot + gap, y, tw + 2.0 * s, bh, font, theme::AMBER_DISABLED_TEXT, draw::ALIGN_LEFT, true);
+        }
+    }
+    // 识别模式预设：与识别区域编辑器底部的预设胶囊同款样式，当前配置恰好
+    // 等于某个预设时高亮；不可编辑（运行中/导入中/编辑器打开）时整体变暗。
+    {
+        let presets_enabled = matches!(status, BackendStatus::Idle | BackendStatus::Error(_))
+            && !exiting
+            && !ctx.editor_open
+            && ctx.resource_import.is_none();
+        let active_preset = ctx.config.recognition_preset();
+        for preset in [config::RecognitionPreset::Music, config::RecognitionPreset::Game] {
+            let (x, y, bw, bh) = phys(preset_rect(preset), s);
+            let active = active_preset == Some(preset);
+            let hov = presets_enabled && hover(preset_hit_id(preset));
+            let dim = if presets_enabled { 1.0 } else { 0.42 };
+            let tint = if active { theme::AMBER } else { theme::TEXT1 };
+            let bg_a = if active { 0.17 } else if hov { 0.12 } else { 0.04 };
+            let bd_a = if active { 0.48 } else if hov { 0.22 } else { 0.12 };
+            let ink = if active { theme::AMBER_TEXT } else { theme::TEXT1 };
+            let font = if active { draw::bold(13.0 * s) } else { draw::reg(13.0 * s) };
+            draw::fill_rr(rt, x, y, bw, bh, 16.0 * s, theme::with_a(tint, bg_a * dim));
+            draw::stroke_rr(rt, x, y, bw, bh, 16.0 * s, theme::with_a(tint, bd_a * dim), 1.0 * s);
+            draw::draw_text(rt, preset.label(), x, y, bw, bh, font, theme::with_a(ink, dim), draw::ALIGN_CENTER, true);
         }
     }
     {
