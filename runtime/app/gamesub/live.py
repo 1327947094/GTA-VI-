@@ -199,9 +199,38 @@ class Engine:
             self.query_pcm=audio_view(y,evidence.query_view,mask)
             level=level_db(self.query_pcm)
             silent=level<c.silence_db
+        reanchored=None
+        if (not silent and self.song_channel and self.continuity.playing
+                and evidence.continuation is None and not evidence.ambiguous):
+            reanchored=self._local_reanchor(y,end,evidence)
+        if reanchored is not None:
+            evidence=replace(evidence,continuation=reanchored)
         self.last_evidence=evidence
-        self._apply_evidence(evidence,end,level,silent,start)
+        self._apply_evidence(evidence,end,level,silent,start,reanchored=reanchored)
         return evidence.discovery
+
+    def _local_reanchor(self,y,end,evidence):
+        """Wide local same-song search while ordinary confirmation is missing."""
+        hint_at=getattr(self.tracker,'reanchor_hint',None)
+        locate=getattr(self.lib,'reanchor',None)
+        if hint_at is None or locate is None:
+            return None
+        hint=hint_at(end)
+        if hint is None:
+            return None
+        audio_id,position=hint
+        discovery=evidence.discovery
+        if discovery is not None and discovery.audio_id!=audio_id:
+            return None
+        radius=getattr(self.tracker,'REANCHOR_RADIUS',2.0)
+        match=locate(y,audio_id,end,position,radius=radius)
+        if match is None or match.audio_id!=audio_id:
+            return None
+        accepted=self.tracker.accept_reanchor(match,end)
+        if (accepted is not self.tracker.line or accepted.state!='LOCKED'
+                or accepted.match is not match):
+            return None
+        return match
 
     def confirm_media(self, pcm, end):
         """One early recheck between ordinary scans. Never create a new candidate."""
@@ -292,10 +321,12 @@ class Engine:
         self.priority_committed=True
         return evidence
 
-    def _apply_evidence(self,evidence,end,level,silent,start,*,tracker=None,commit_guard=None):
+    def _apply_evidence(self,evidence,end,level,silent,start,*,tracker=None,commit_guard=None,reanchored=None):
         c=self.lib.cfg
         tracker=self.tracker if tracker is None else tracker
-        if self.song_channel:
+        if reanchored is not None:
+            line=tracker.line
+        elif self.song_channel:
             line=tracker.update(evidence,end,silent,continuity=self.continuity)
         else:
             line=tracker.update(evidence,end,silent)

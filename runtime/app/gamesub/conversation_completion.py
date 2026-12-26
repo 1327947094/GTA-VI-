@@ -285,9 +285,9 @@ class ConversationEngine:
         self.actual.line = line
         self.base.loaded = aid
 
-    def step(self, y, end):
+    def step(self, y, end, fast=False):
         started = time.perf_counter()
-        discovery = self.base.step(y, end)
+        discovery = self.base.step(y, end, fast=fast)
         return self._finish_step(y, end, discovery, started)
 
     def _finish_step(self, y, end, discovery, started):

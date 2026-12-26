@@ -300,9 +300,9 @@ class MusicContinuityTest(unittest.TestCase):
         self.assertEqual(self.tracker.line.audio_id, audio_id)
         return self.tracker.line
 
-    def test_continuous_playback_never_hides_on_missing_evidence(self):
-        self.lock("song-a", 0.0)  # last confirmation 2.5, hold until 32.5
-        for now in (3.0, 4.0, 5.0, 6.0, 8.0, 12.0, 20.0, 29.0, 32.4):
+    def test_continuous_playback_hides_after_support_grace(self):
+        self.lock("song-a", 0.0)  # last confirmation 2.5, support grace ends 12.5
+        for now in (3.0, 4.0, 5.0, 6.0, 8.0, 12.0):
             # The coarse per-window silent flag may flicker; continuity rules.
             self.tracker.update(Evidence(), now, silent=True, continuity=self.playing)
             self.assertEqual(self.tracker.line.state, "LOCKED")
@@ -310,10 +310,79 @@ class MusicContinuityTest(unittest.TestCase):
             song = song_snapshot(METADATA, HOLD_CUES, self.tracker.line, DURATION, 0.0, now)
             self.assertIsNotNone(song, f"music hidden at {now}s while audio still plays")
             self.assertEqual(self.tracker.reason, "held_playing")
-        # The 30 s confirmation bound still clears the hold.
-        self.tracker.update(Evidence(), 32.5, silent=True, continuity=self.playing)
+        # No direct confirmation and no wide re-anchor for 10 s: hide the old
+        # timeline, while retaining its anchor for recovery during the hold.
+        self.tracker.update(Evidence(), 12.5, silent=True, continuity=self.playing)
         self.assertEqual(self.tracker.line.state, "LOST")
-        self.assertIsNone(song_snapshot(METADATA, HOLD_CUES, self.tracker.line, DURATION, 0.0, 32.5))
+        self.assertEqual(self.tracker.reason, "unsupported")
+        self.assertIsNone(song_snapshot(METADATA, HOLD_CUES, self.tracker.line, DURATION, 0.0, 12.5))
+        hint = self.tracker.reanchor_hint(12.5)
+        self.assertEqual(hint, ("song-a", 10.5))
+        self.assertIsNone(self.tracker.reanchor_hint(12.75))  # throttled
+
+    def test_same_song_candidate_at_support_boundary_gets_one_grace_window(self):
+        self.lock("song-a", 0.0)  # last confirmation 2.5
+        # First hit arrives exactly 10 s after confirmation: the old lyrics
+        # stay while the candidate is pending instead of flashing off.
+        self.tracker.update(hit(12.5, 10.5), 12.5, continuity=self.playing)
+        self.assertEqual(self.tracker.candidate.audio_id, "song-a")
+        self.assertEqual(self.tracker.hits, 1)
+        self.assertEqual(self.tracker.line.state, "LOCKED")
+        self.assertEqual(self.tracker.line.audio_id, "song-a")
+        self.assertEqual(self.tracker.reason, "held_playing")
+        self.assertIsNotNone(song_snapshot(METADATA, HOLD_CUES, self.tracker.line, DURATION, 0.0, 12.5))
+        # One more consistent hit completes the normal two-hit confirmation.
+        self.tracker.update(hit(12.75, 10.75), 12.75, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOCKED")
+        self.assertEqual(self.tracker.last_confirmed_at, 12.75)
+        self.assertEqual(self.tracker.reason, "confirmed")
+        self.assertIsNotNone(song_snapshot(METADATA, HOLD_CUES, self.tracker.line, DURATION, 0.0, 12.75))
+
+    def test_same_song_pending_candidate_without_second_hit_still_hides(self):
+        self.lock("song-a", 0.0)  # last confirmation 2.5
+        self.tracker.update(hit(12.5, 10.5), 12.5, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOCKED")
+        self.tracker.update(Evidence(), 13.0, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOST")
+        self.assertEqual(self.tracker.reason, "unsupported")
+        self.assertIsNone(song_snapshot(METADATA, HOLD_CUES, self.tracker.line, DURATION, 0.0, 13.0))
+
+    def test_wide_reanchor_restores_hidden_song_at_measured_position(self):
+        self.lock("song-a", 0.0)  # last confirmation 2.5, anchor pos 0.5
+        self.tracker.update(Evidence(), 12.5, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOST")
+        previous_revision = self.tracker.line.revision
+        hint = self.tracker.reanchor_hint(12.5)
+        self.assertEqual(hint, ("song-a", 10.5))
+        self.assertIsNone(self.tracker.reanchor_hint(12.75))  # throttled
+        # Wait out the interval: the projection keeps advancing with audio time.
+        hint = self.tracker.reanchor_hint(13.0)
+        self.assertEqual(hint, ("song-a", 11.0))
+        # A different song cannot use this path.
+        rejected = Match("song-b", 11.0, 13.0, 0.9, 12, 0, 0.1)
+        self.assertIs(self.tracker.accept_reanchor(rejected, 13.0), self.tracker.line)
+        self.assertEqual(self.tracker.line.state, "LOST")
+        # A strong same-song local match (up to 2 s from the projection) is
+        # adopted at its measured position, not slewed from the projection.
+        measured = Match("song-a", 12.0, 13.0, 0.8, 10, 0, 0.1)
+        line = self.tracker.accept_reanchor(measured, 13.0)
+        self.assertEqual(line.state, "LOCKED")
+        self.assertEqual(line.audio_id, "song-a")
+        self.assertEqual(line.match, measured)
+        self.assertEqual(line.pos, 12.0)
+        self.assertEqual(line.stamp, 13.0)
+        self.assertEqual(self.tracker.last_confirmed_at, 13.0)
+        self.assertGreater(self.tracker.line.revision, previous_revision)
+        self.assertEqual(self.tracker.reason, "reanchored")
+        song = song_snapshot(METADATA, HOLD_CUES, line, DURATION, 0.0, 13.4)
+        self.assertIsNotNone(song)
+        self.assertEqual(song["audio_id"], "song-a")
+        # A confirmed re-anchor refreshes the support clock.
+        for now in (14.0, 20.0, 22.0):
+            self.tracker.update(Evidence(), now, continuity=self.playing)
+            self.assertEqual(self.tracker.line.state, "LOCKED")
+        self.tracker.update(Evidence(), 23.0, continuity=self.playing)  # exactly 10 s
+        self.assertEqual(self.tracker.line.state, "LOST")
 
     def test_real_stop_hides_after_three_seconds(self):
         self.lock("song-a", 0.0)

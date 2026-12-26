@@ -38,6 +38,19 @@ class MusicTracker(Tracker):
     # Audio-continuity path: while the captured audio really stopped playing,
     # keep the last confirmed song for this grace only, then clear it.
     STOP_GRACE = 3.0
+    # Precision-first presentation of uncertain song matches: while audio is
+    # still playing, a confirmed timeline is hidden after this long without
+    # either a direct confirmation or a wide local re-anchor.  The 8..12 s
+    # product window is centred at 10 s.
+    SUPPORT_GRACE = 10.0
+    # If a same-song candidate is already pending at the support boundary,
+    # give it one extra window to finish the normal confirmation instead of
+    # flashing the old lyrics off and straight back on.
+    SAME_SONG_GRACE = 0.5
+    # Wide local re-anchor around the projected position (seconds, at most
+    # once per this interval while normal confirmation is missing).
+    REANCHOR_RADIUS = 2.0
+    REANCHOR_INTERVAL = 0.5
 
     def __init__(self, cfg):
         # VeyraSub local patch: keep the original search behaviour
@@ -51,6 +64,7 @@ class MusicTracker(Tracker):
         self.unmatched_since = None
         self.stop_since = None
         self.reason = ''
+        self._reanchor_checked_at = None
 
     def _lock(self, match, pos, now):
         super()._lock(match, pos, now)
@@ -65,6 +79,37 @@ class MusicTracker(Tracker):
         # and anchor the same object: Engine._apply_evidence checks identity to
         # recognize the selected reference anchor.
         self.line = self.anchor = replace(self.line, expires=max(self.line.expires, hold_until))
+        self._reanchor_checked_at = None
+
+    def reanchor_hint(self, now):
+        """Projected old-song position for a throttled wide local search.
+
+        The anchor survives a support-grace hide, so a strong local match can
+        restore the presentation during the same bounded hold window.
+        """
+        anchor = self.anchor
+        if (anchor is None or not anchor.audio_id or self.last_confirmed_at is None
+                or not 0 <= now-self.last_confirmed_at < self.HOLD_SECONDS
+                or now > anchor.source_end
+                or not 0 <= now-anchor.stamp <= self.HOLD_SECONDS):
+            return None
+        if (self._reanchor_checked_at is not None
+                and now-self._reanchor_checked_at < self.REANCHOR_INTERVAL):
+            return None
+        self._reanchor_checked_at = now
+        return anchor.audio_id, anchor.pos+now-anchor.stamp
+
+    def accept_reanchor(self, match, now):
+        """Adopt a strong wide-window same-song match at its measured position."""
+        anchor = self.anchor
+        if (anchor is None or match.audio_id != anchor.audio_id
+                or self.last_confirmed_at is None
+                or not 0 <= now-self.last_confirmed_at < self.HOLD_SECONDS):
+            return self.line
+        self.revision += 1
+        self._lock(match, match.offset_seconds, now)
+        self.reason = 'reanchored'
+        return self.line
 
     def update(self, evidence, now, silent=False, continuity=None):
         if continuity is not None:
@@ -74,11 +119,11 @@ class MusicTracker(Tracker):
     def _update_continuous(self, evidence, now, continuity):
         """Hold a confirmed song while captured audio is continuously playing.
 
-        The old 1.5 s after-silence drop and the unconfirmed-different-song
-        drop are intentionally absent here: missing evidence never hides a
-        song while ``continuity.playing`` is true.  A new song still replaces
-        the old one as soon as super() confirms its lock; the natural song end
-        and the 30 s confirmation bound still apply.
+        Missing evidence is bridged only for SUPPORT_GRACE since the latest
+        acoustic confirmation; the Engine fills that gap with wide local
+        re-anchors.  A new song still replaces the old one as soon as super()
+        confirms its lock; the natural song end and the 30 s confirmation
+        bound also apply.
         """
         old = self.line
         playing = bool(continuity.playing)
@@ -120,10 +165,20 @@ class MusicTracker(Tracker):
         if line.state == 'LOCKED' and line is not old:
             self.reason = 'confirmed'
             return line
-        # While audio keeps playing, missing or unconfirmed evidence never
-        # hides the last confirmed song; only its 30 s hold and natural end
-        # bound it.
+        # While audio keeps playing, keep missing or unconfirmed evidence only
+        # within the support grace.  A pending same-song candidate gets one
+        # extra window to confirm rather than flashing off at the boundary.
         if holding and playing:
+            elapsed = now-self.last_confirmed_at
+            if elapsed >= self.SUPPORT_GRACE:
+                pending_same = (self.candidate is not None and self.hits >= 1
+                                and bool(old.audio_id)
+                                and self.candidate.audio_id == old.audio_id)
+                if not (pending_same
+                        and elapsed < self.SUPPORT_GRACE+self.SAME_SONG_GRACE):
+                    self.reason = 'unsupported'
+                    self.line = Timeline('LOST')
+                    return self.line
             self.reason = 'held_playing'
             self.line = replace(old, expires=max(old.expires, hold_until))
             return self.line

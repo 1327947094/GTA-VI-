@@ -229,6 +229,69 @@ class Library:
             return verify_index_position(self.track_postings, n, y, center)
         return verify_position(self.db,n,y,center)
 
+    def reanchor(self,y,audio_id,end,projected,radius=2.0,min_votes=None):
+        """Strong wide-window same-song match near a projected playhead.
+
+        Unlike an ordinary continuation this may move the timeline by up to
+        ``radius`` seconds at once.  It still needs fresh distinct landmarks,
+        the normal margin over independent positions, and (for media) the same
+        stereo evidence used by the ordinary matcher.
+        """
+        c=self.cfg
+        n=self.by_id.get(audio_id)
+        dur=len(y)/c.rate
+        frame=HOP/c.rate
+        if (n is None or len(y)<512 or not 0<radius<=4.
+                or not -radius<=projected<=self.track_duration(n)+radius):
+            return None
+        query=defaultdict(set)
+        for shift in (0,HOP//2):
+            marks=self.hashes(y[shift:])
+            if isinstance(marks,np.ndarray):
+                marks=marks.tolist()
+            for t,h in marks:
+                query[int(h)].add(int(t))
+        if not query:
+            return None
+        votes=self.scoped_votes(query,[n])
+        center=(projected-dur)/frame
+        half=round(radius/frame)
+        floor=(max(8,c.track_votes+3) if min_votes is None else min_votes)
+        fresh_frame=(dur-c.fresh)/frame
+        rows=[]
+        for d in range(round(center)-half,round(center)+half+1):
+            hits=[hit for dx in (-1,0,1) for hit in votes.get((n,d+dx),())]
+            if not hits:
+                continue
+            count=len({h for h,_ in hits})
+            if count<floor:
+                continue
+            if (max(t for _,t in hits)-min(t for _,t in hits))*frame<.16:
+                continue
+            ends={t+(h&63) for h,t in hits if t+(h&63)>=fresh_frame}
+            if len(ends)<2:
+                continue
+            pos=d*frame+dur
+            if not 0<=pos<=self.track_duration(n)+.12:
+                continue
+            rows.append((count,d,max(0.,dur-max(ends)*frame),pos,hits))
+        if not rows:
+            return None
+        rows.sort(key=lambda r:(-r[0],abs(r[3]-projected)))
+        best=rows[0]
+        second=next((r[0] for r in rows if abs(r[1]-best[1])>4),0)
+        if best[0]<c.margin*max(1,second):
+            return None
+        ident,_,length=self.tracks[n]
+        conf=min(1.,best[0]/(2*c.min_votes))*(1-second/max(best[0],1))
+        difference,points=None,0
+        if getattr(self,'media_stereo',False):
+            from .media_balance import matched_stereo_difference
+            difference,points=matched_stereo_difference(
+                getattr(self,'query_cache',None),c,len(y),best[4])
+        return Match(ident,min(best[3],length),end,round(conf,4),best[0],second,best[2],
+                     media_stereo_difference_db=difference,media_stereo_points=points)
+
     def evidence(self,y,end,expected=None,elapsed=None):
         views=audio_views(y,getattr(self,'audio_channel_mask',0))
         if len(views)==1:
