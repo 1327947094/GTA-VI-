@@ -12,7 +12,6 @@ from __future__ import division, print_function
 import os
 import numpy as np
 
-import scipy.signal
 
 # For reading/writing hashes to file
 import struct
@@ -290,9 +289,8 @@ class Analyzer(object):
             print("find_peaks: Warning: input signal is identically zero.")
         # High-pass filter onset emphasis
         # [:-1,] discards top bin (nyquist) of sgram so bins fit in 8 bits
-        sgram = np.array([scipy.signal.lfilter([1, -1],
-                                               [1, -HPF_POLE ** (1 / OVERSAMP)], s_row)
-                          for s_row in sgram])[:-1, ]
+        from ..portable_dsp import onset
+        sgram = onset(sgram, HPF_POLE ** (1 / OVERSAMP))
         # Prune to keep only local maxima in spectrum that appear above an online,
         # decaying threshold
         peaks = self._decaying_threshold_fwd_prune(sgram, a_dec)

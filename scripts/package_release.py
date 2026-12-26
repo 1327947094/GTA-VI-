@@ -10,6 +10,7 @@ or any directory:
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 import sys
@@ -46,6 +47,21 @@ def collect_tree(
             continue
         items.append((path, prefix + "/" + relative.as_posix()))
     return items
+
+
+def retired_dependency(arc: str) -> bool:
+    # Developers may still have wheels from an older local runtime.
+    return bool(re.match(r"^VeyraSub/runtime/libs/(?:numba|llvmlite|scipy)(?:/|-[^/]+\.whl$|\.libs/|-[^/]+\.(?:data|dist-info)/)",
+                         arc, re.IGNORECASE))
+
+
+def runtime_marker(items: list[tuple[Path, str]]) -> str:
+    marker = json.loads((ROOT / "runtime/runtime-ready.json").read_text(encoding="utf-8"))
+    for name in ("numba", "llvmlite", "scipy"):
+        marker["wheels"].pop(name, None)
+    files = [path for path, arc in items if arc != "VeyraSub/runtime/runtime-ready.json"]
+    marker.update(runtime_files=len(files), runtime_bytes=sum(path.stat().st_size for path in files))
+    return json.dumps(marker, indent=2) + "\n"
 
 
 def sha256(path: Path) -> str:
@@ -109,6 +125,7 @@ def main() -> int:
         (path, arc)
         for path, arc in runtime_items
         if Path(arc).relative_to("VeyraSub/runtime").parts[0] not in generated_runtime
+        and not retired_dependency(arc)
     ]
     if clean_gamesub is not None:
         # Some parallel experiments may live in the working source tree. The
@@ -172,7 +189,10 @@ def main() -> int:
             temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
         ) as bundle:
             for path, arc_name in items:
-                bundle.write(path, arc_name)
+                if arc_name == "VeyraSub/runtime/runtime-ready.json":
+                    bundle.writestr(arc_name, runtime_marker(runtime_items))
+                else:
+                    bundle.write(path, arc_name)
         temporary.replace(archive)
     finally:
         if temporary.exists():

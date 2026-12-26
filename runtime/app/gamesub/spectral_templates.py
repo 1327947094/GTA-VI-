@@ -8,7 +8,6 @@ import zlib
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
-from scipy import fft
 
 from .resource_files import TEMPLATE_FILES as FILES, bundle_paths
 
@@ -28,7 +27,7 @@ _MAX_SAMPLES = 3*RATE
 
 @lru_cache(maxsize=1)
 def _analysis_weights():
-    freqs = fft.rfftfreq(_FFT, 1/RATE)
+    freqs = np.fft.rfftfreq(_FFT, 1/RATE)
     centers = 650*np.sinh(np.linspace(*np.arcsinh(np.array([300.,3500.])/650.),_BANDS))
     minimum = .95*RATE/_WIDTH
     left = np.maximum(minimum, np.diff(centers, prepend=300.))
@@ -45,7 +44,7 @@ def _frames(samples, step):
         return np.empty((0,_BANDS), np.float32), np.empty(0,np.float32)
     window, weights = _analysis_weights()
     frame = sliding_window_view(np.asarray(samples,np.float32), _WIDTH)[::step]
-    spec = fft.rfft(frame*window,n=_FFT,axis=1)
+    spec = np.fft.rfft(frame*window,n=_FFT,axis=1)
     power = (spec.real**2+spec.imag**2) @ weights
     energy = power.sum(1)
     db = 10*np.log10(np.maximum(power,1e-19))

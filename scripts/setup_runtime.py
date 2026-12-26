@@ -2,8 +2,8 @@
 
 The runtime is deliberately self-contained under ``runtime/``: CPython's
 embeddable distribution, the official Python 3.12.10 Tcl/Tk component
-(tkinter, for the launcher GUI), pinned Windows wheels from PyPI, and an
-unmodified copy of the vendored ``gamesub`` package.  End users do not need
+(tkinter, for the launcher GUI), pinned Windows wheels from PyPI, and the
+current VeyraSub ``gamesub`` worker.  End users do not need
 Python installed on their system: VeyraSub ships and runs the bundled runtime
 (``runtime/python.exe``) itself.  No system Python packages or PATH entries
 are read or changed.
@@ -16,7 +16,7 @@ Layout after a successful run::
     runtime/Lib/tkinter/           tkinter package (from the official tcltk.msi)
     runtime/DLLs/                  _tkinter.pyd, tcl86t.dll, tk86t.dll, zlib1.dll
     runtime/tcl/tcl8.6/ tk8.6/     Tcl/Tk 8.6.15 script libraries
-    runtime/app/gamesub/           verbatim copy of vendor/.../gamesub
+    runtime/app/gamesub/           project worker preserved across rebuilds
     runtime/runtime-ready.json     marker: pins, build time, file count, bytes
 
 How to rebuild
@@ -68,10 +68,10 @@ RUNTIME = ROOT / "runtime"
 CACHE = ROOT / ".cache" / "runtime"
 STAGING = CACHE / "staging"
 BACKUP = CACHE / "runtime.previous"
-VENDOR_GAMESUB = ROOT / "vendor" / "Veyra-LocalizationPlus" / "scripts" / "gamesub" / "python" / "gamesub"
+WORKER_SOURCE = RUNTIME / "app" / "gamesub"
 UPSTREAM_COMMIT_FILE = ROOT / "vendor" / "Veyra-LocalizationPlus" / "UPSTREAM_COMMIT.txt"
 
-# Exact pins from upstream scripts/gamesub/stage_runtime.py (commit e30a697d).
+# Runtime pins for the current worker, shared with the macOS build where applicable.
 PYTHON_URL = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
 PYTHON_SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
 WHEELS = {
@@ -79,15 +79,12 @@ WHEELS = {
     "numpy": "2.5.5",
     "psutil": "7.2.2",
     "pycparser": "3.12",
-    "scipy": "1.18.1",
     "sounddevice": "0.5.6",
     "soundfile": "0.14.0",
     "srt": "3.5.3",
     "typing-extensions": "4.16.0",
     "webvtt-py": "0.8.0",
     "pyaudiowpatch": "0.2.12.9",
-    "numba": "0.68.1",
-    "llvmlite": "0.50.0",
 }
 USER_AGENT = "VeyraSub-runtime-setup/1.0"
 
@@ -684,8 +681,8 @@ def stage(*, force: bool = False, verify_after: bool = True) -> bool:
     if marker.is_file() and not force:
         log(f"Runtime already staged at {RUNTIME} (use --force to rebuild).")
         return False
-    if not VENDOR_GAMESUB.is_dir():
-        raise RuntimeError(f"Vendored GameSub package missing: {VENDOR_GAMESUB}")
+    if not WORKER_SOURCE.is_dir():
+        raise RuntimeError(f"VeyraSub worker package missing: {WORKER_SOURCE}")
     upstream_commit = UPSTREAM_COMMIT_FILE.read_text(encoding="ascii").strip()
 
     log("[1/6] CPython 3.12.10 embeddable distribution")
@@ -714,10 +711,10 @@ def stage(*, force: bool = False, verify_after: bool = True) -> bool:
         log(f"  extracting {wheel.name}")
         extract_zip(wheel, libs)
 
-    log("[4/6] Vendored GameSub package")
+    log("[4/6] VeyraSub worker package")
     (STAGING / "app").mkdir(parents=True, exist_ok=True)
     shutil.copytree(
-        VENDOR_GAMESUB,
+        WORKER_SOURCE,
         STAGING / "app" / "gamesub",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
     )
@@ -770,7 +767,7 @@ def verify(base: Path = RUNTIME, *, quiet: bool = False) -> str:
         raise RuntimeError(f"Unexpected python312._pth contents: {actual_pth!r}; expected {PTH_LINES!r}")
     code = (
         "import importlib.metadata as md, sys\n"
-        "import cffi, numpy, scipy, soundfile, sounddevice, psutil, srt, typing_extensions, webvtt, pyaudiowpatch, numba, llvmlite, pycparser, gamesub\n"
+        "import cffi, numpy, soundfile, sounddevice, psutil, srt, typing_extensions, webvtt, pyaudiowpatch, pycparser, gamesub\n"
         "import tkinter, tkinter.ttk\n"
         "expected = " + repr(WHEELS) + "\n"
         "bad = []\n"
@@ -792,8 +789,8 @@ def verify(base: Path = RUNTIME, *, quiet: bool = False) -> str:
         "if patchlevel != '" + TK_VERSION + "':\n"
         "    raise SystemExit('unexpected Tcl/Tk patchlevel: ' + patchlevel)\n"
         "print('Python', sys.version.split()[0])\n"
-        "print('imports:', 'cffi numpy scipy soundfile sounddevice psutil srt typing_extensions webvtt pyaudiowpatch numba llvmlite pycparser gamesub tkinter tkinter.ttk')\n"
-        "print('versions:', 'numpy', numpy.__version__, 'scipy', scipy.__version__, 'soundfile', soundfile.__version__, 'sounddevice', sounddevice.__version__, 'psutil', psutil.__version__, 'numba', numba.__version__, 'llvmlite', llvmlite.__version__)\n"
+        "print('imports:', 'cffi numpy soundfile sounddevice psutil srt typing_extensions webvtt pyaudiowpatch pycparser gamesub tkinter tkinter.ttk')\n"
+        "print('versions:', 'numpy', numpy.__version__, 'soundfile', soundfile.__version__, 'sounddevice', sounddevice.__version__, 'psutil', psutil.__version__)\n"
         "print('tkinter:', 'Tk', tkinter.TkVersion, 'Tcl', tkinter.TclVersion, 'patchlevel', patchlevel, '(Tk window created)')\n"
         "print('pins:', ' '.join(f'{k}=={v}' for k, v in expected.items()))\n"
         "print('gamesub:', gamesub.__file__)\n"

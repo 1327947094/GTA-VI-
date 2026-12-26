@@ -157,7 +157,7 @@ const CAT_CHIP_W: f32 = 42.0;
 const CAT_CHIP_GAP: f32 = 5.0;
 const CAT_CHIP_H: f32 = 28.0;
 const CAT_GROUP_W: f32 = CAT_LABEL_W + CAT_GAP + 4.0 * CAT_CHIP_W + 3.0 * CAT_CHIP_GAP;
-const CAT_HINT: &str = "识别运行中，停止识别后可修改类别";
+const CAT_HINT: &str = "停止识别后可切换模式和类别";
 
 // ---- public API ------------------------------------------------------------
 
@@ -601,6 +601,7 @@ enum BotCtl {
     Delay(i32),
     /// Toggle one recognition category in `draft.enabled_kinds`.
     Category(RegionKey),
+    Preset(RecognitionPreset),
     /// Non-interactive note drawn when the categories are locked (hit kind "note").
     CategoryHint,
 }
@@ -1016,7 +1017,7 @@ fn bar_geom_for(s: f32, cw: f32, ch: f32) -> BarGeom {
     // Category toggles live in the first row's free gap: after the title /
     // subtitle block and before the right-hand button group.
     let cat_y = y + 19.0 * s;
-    let free_l = rect.x + 250.0 * s;
+    let free_l = rect.x + 284.0 * s;
     let free_r = restore.x - 12.0 * s;
     let group_w = CAT_GROUP_W * s;
     let cat_x = if free_r - free_l >= group_w {
@@ -1929,6 +1930,11 @@ fn dispatch(ed: &mut Editor, act: &Act) -> Option<EditorOutcome> {
                         if let Some(next) = toggled_kinds(&ed.draft, k) {
                             ed.draft.enabled_kinds = next;
                         }
+                    }
+                }
+                BotCtl::Preset(preset) => {
+                    if !ed.categories_locked {
+                        ed.draft.enabled_kinds = preset.kinds().iter().map(|k| k.to_string()).collect();
                     }
                 }
                 BotCtl::CategoryHint => {}
@@ -3228,7 +3234,7 @@ fn draw_bottom_bar(cv: &Canvas, ed: &Editor) -> Result<(), String> {
             DWRITE_TEXT_ALIGNMENT_LEADING,
         );
     } else {
-        let _ = cv.text_in("拖动时自动隐藏", R::new(sub_x, r.y + 22.0 * s, sub_w, 20.0 * s), 11.5 * s, false, col(TEXT3, 1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+        draw_presets(cv, ed, &bg);
     }
 
     // 识别类别: four multi-select toggles (radio / music / npc / police) in
@@ -4990,6 +4996,33 @@ mod tests {
     }
 
     #[test]
+    fn recognition_presets_round_trip_and_respect_running_lock() {
+        let mut ed = test_editor(RegionKey::Talk);
+        for cw in [1024., 1366., 1920.] {
+            ed.cw = cw;
+            let bar = bar_geom(&ed);
+            let buttons = preset_buttons(&ed, &bar);
+            assert!(buttons[0].2.x > fold_rect(&ed, &bar).r());
+            assert!(buttons[1].2.r() < bar.categories_label.x);
+            assert!(buttons[0].2.w >= 64.);
+        }
+        ed.cw = 1366.;
+        for preset in [RecognitionPreset::Music, RecognitionPreset::Game] {
+            let (_, id, rect) = preset_buttons(&ed, &bar_geom(&ed)).into_iter()
+                .find(|b| b.0 == preset).unwrap();
+            on_mouse_down(&mut ed, rect.cx(), rect.cy());
+            assert_eq!(hit_by(&build_hits(&ed), id).on, Some(true));
+            let saved: Config = serde_json::from_value(serde_json::to_value(&ed.draft).unwrap()).unwrap();
+            assert_eq!(saved.recognition_preset(), Some(preset));
+            assert_eq!(saved.enabled_kinds.len(), if preset == RecognitionPreset::Music { 2 } else { 4 });
+        }
+        ed.categories_locked = true;
+        dispatch(&mut ed, &Act::Bottom(BotCtl::Preset(RecognitionPreset::Music)));
+        assert_eq!(ed.draft.recognition_preset(), Some(RecognitionPreset::Game));
+        assert!(!build_hits(&ed).iter().any(|h| h.id.starts_with("editor.preset.")));
+    }
+
+    #[test]
     fn category_toggles_edit_enabled_kinds_canonically_and_keep_one_enabled() {
         let mut ed = test_editor(RegionKey::Talk);
         let hits = build_hits(&ed);
@@ -5060,7 +5093,7 @@ mod tests {
         }
         let hint = hit_by(&hits, "editor.categories.hint");
         assert_eq!(hint.kind, "note");
-        assert_eq!(hint.label.as_deref(), Some("识别运行中，停止识别后可修改类别"));
+        assert_eq!(hint.label.as_deref(), Some("停止识别后可切换模式和类别"));
         assert!(hint.disabled);
         assert!(hint.rect.w >= 150.0 && hint.rect.h > 0.0);
         // the bar sits above the region cards: the hint area is not clickable

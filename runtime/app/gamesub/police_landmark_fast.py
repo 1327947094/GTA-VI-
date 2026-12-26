@@ -1,67 +1,20 @@
-"""Numba preparation-only equivalents of vendor.landmark's three hot loops."""
+"""Portable fallback for runtimes without the native DSP kernels."""
 import numpy as np
-from numba import njit
 
 
-@njit(cache=True, nogil=True)
-def rolling_median21(spectrum):
-    """Finite inputs only. Match a (1, 21) median with nearest-edge padding."""
-    rows, cols = spectrum.shape
-    result = np.empty_like(spectrum)
-    window = np.empty(21, np.float64)
-    for row in range(rows):
-        for i in range(21):
-            window[i] = spectrum[row, min(max(i-10, 0), cols-1)]
-        window.sort()
-        result[row, 0] = window[10]
-        for col in range(1, cols):
-            outgoing = spectrum[row, max(0, col-11)]
-            incoming = spectrum[row, min(cols-1, col+10)]
-            if outgoing != incoming:
-                i = 0
-                while window[i] != outgoing:
-                    i += 1
-                while i < 20 and window[i+1] < incoming:
-                    window[i] = window[i+1]
-                    i += 1
-                while i > 0 and window[i-1] > incoming:
-                    window[i] = window[i-1]
-                    i -= 1
-                window[i] = incoming
-            result[row, col] = window[10]
-    return result
-
-
-@njit(cache=True)
 def eligible_offsets(keys, minimum):
-    """Merge three sorted offset streams without sorting a 3N concatenation.
-
-    Counts equal unique(concatenate(keys-1, keys, keys+1), return_counts=True).
-    Only eligible centers are retained, in the same ascending order.
-    """
-    n=len(keys)
-    centers=np.empty(n,np.int64)
-    counts=np.empty(n,np.int64)
-    i=j=k=used=0
-    sentinel=9223372036854775807
-    while i<n or j<n or k<n:
-        a=keys[i]-1 if i<n else sentinel
-        b=keys[j] if j<n else sentinel
-        c=keys[k]+1 if k<n else sentinel
-        center=min(a,b,c)
-        count=0
-        while i<n and keys[i]-1==center:
-            i+=1;count+=1
-        while j<n and keys[j]==center:
-            j+=1;count+=1
-        while k<n and keys[k]+1==center:
-            k+=1;count+=1
-        if count>=minimum:
-            centers[used]=center;counts[used]=count;used+=1
-    return centers[:used],counts[:used]
+    """Return eligible +/-1 vote centers in ascending order for sorted keys."""
+    if len(keys) < minimum:
+        return np.empty(0, np.int64), np.empty(0, np.int64)
+    # A center needs a consecutive group of minimum hits spanning <=2 frames.
+    left, right = keys[:len(keys)-minimum+1], keys[minimum-1:]
+    valid = right-left <= 2
+    low, high = right[valid]-1, left[valid]+1
+    centers = np.unique(np.concatenate((low, high, low[high-low == 2]+1)))
+    counts = np.searchsorted(keys, centers+1, side='right')-np.searchsorted(keys, centers-1)
+    return centers, counts
 
 
-@njit(cache=True)
 def forward(s, threshold, gaussian, decay, max_peaks):
     rows, cols = s.shape
     peaks = np.zeros((rows, cols))
@@ -75,14 +28,12 @@ def forward(s, threshold, gaussian, decay, max_peaks):
                 candidates.append((s[f, col], f))
         candidates.sort(reverse=True)
         for val, f in candidates[:max_peaks]:
-            for j in range(rows):
-                threshold[j] = max(threshold[j], val * gaussian[rows - f + j])
+            np.maximum(threshold, val * gaussian[rows-f:2*rows-f], out=threshold)
             peaks[f, col] = 1
         threshold *= decay
     return peaks
 
 
-@njit(cache=True)
 def backward(s, peaks, threshold, gaussian, decay):
     rows, cols = s.shape
     for col in range(cols, 0, -1):
@@ -93,8 +44,7 @@ def backward(s, peaks, threshold, gaussian, decay):
         candidates.sort(reverse=True)
         for val, f in candidates:
             if val >= threshold[f]:
-                for j in range(rows):
-                    threshold[j] = max(threshold[j], val * gaussian[rows - f + j])
+                np.maximum(threshold, val * gaussian[rows-f:2*rows-f], out=threshold)
                 if col < cols:
                     peaks[f, col] = 0
             else:
@@ -103,7 +53,6 @@ def backward(s, peaks, threshold, gaussian, decay):
     return peaks
 
 
-@njit(cache=True)
 def pair(peaks, mindt, targetdt, targetdf, fanout):
     result = np.empty((len(peaks) * fanout, 4), np.int64)
     n = 0

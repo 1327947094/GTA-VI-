@@ -4,7 +4,7 @@ from dataclasses import dataclass,field,replace
 from functools import lru_cache
 import math
 import numpy as np
-from scipy import signal
+from .rust_dsp import correlate
 from .fingerprint import HOP,audio_views,Match
 from .target_fingerprint import _window_energy
 from .overlap import verify_rows
@@ -236,7 +236,7 @@ class Sequence:
                 if i in h.tried or left<0 or right>L or start+left/sr<h.consumed_until:continue
                 h.tried.add(i);r=ref[a:z];y=q[left:right];power=r@r
                 if power<1e-8:continue
-                v=signal.correlate(y,r,mode='valid',method='fft')/np.sqrt(np.maximum(1e-20,_window_energy(y,B)*power))
+                v=correlate(y,r)/np.sqrt(np.maximum(1e-20,_window_energy(y,B)*power))
                 w=abs(v);j=int(np.argmax(w));c=float(w[j])
                 far=abs(np.arange(len(w))-j)>round(.012*sr)
                 if c<.31 or c<float(np.max(w[far]))+.07:continue

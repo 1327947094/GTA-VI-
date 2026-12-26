@@ -220,6 +220,21 @@ class CompactLibrary(Library):
     def _votes(self, query):
         return grouped_votes(query, self.index)
 
+    def _probe_votes(self, query, expected):
+        from .rust_dsp import compact_probe
+        if type(self.index) is not CompactPostings:
+            return None
+        anchor = self.by_id[expected[0]] if expected is not None else -1
+        floor = min(self.cfg.min_votes//2, self.cfg.track_votes) if expected else self.cfg.min_votes//2
+        result = compact_probe(self.index, query, floor, anchor)
+        if result is None:
+            return None
+        scores, hits, points = result
+        if not len(scores):
+            return {}, Counter()
+        return (_VoteGroups(hits[:, 0].copy(), points[hits[:, 1]]),
+                _Scores(*scores.T.copy()))
+
     def scoped_postings(self, h, tracks):
         return self.index.scoped_postings(h, tracks)
 
@@ -243,7 +258,7 @@ class _VoteGroups:
         n, d = pair
         k = (int(n) << 32)+int(d)+(1 << 31)
         first, last = np.searchsorted(self.keys, [k, k+1])
-        return [(int(h), int(t)) for h, t in self.values[first:last, 2:]] if last > first else default
+        return [(int(h), int(t)) for h, t in self.values[first:last, -2:]] if last > first else default
 
 
 class _Scores:

@@ -1,5 +1,7 @@
 # macOS worker 兼容性审计（gamesub / veyra-worker）
 
+> 本文保留早期兼容性审计记录。当前版本已移除 Numba、llvmlite 和 JIT 缓存配置，依赖及构建步骤以 [macOS 构建说明](BUILD_MACOS.md) 为准。
+
 范围：`runtime/app/gamesub/**`（随包副本，macOS 补丁基准）与
 `vendor/Veyra-LocalizationPlus/scripts/gamesub/python/gamesub/**`（仅同步两份都存在的文件）。
 未改动 Rust、Cargo、`scripts/setup_runtime*.py`；未向 `runtime/app` 加入任何识别资源/模型/数据。

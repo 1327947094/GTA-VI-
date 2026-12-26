@@ -10,7 +10,6 @@ import struct
 import zlib
 
 import numpy as np
-from scipy.fft import dct, idct
 
 from .resource_files import TEMPLATE_FILES, bundle_paths
 
@@ -44,7 +43,8 @@ def encode(filtered):
     width, keep = (176, 176) if n < 2*RATE else (352, 2)
     blocks = math.ceil(n/width)
     x = np.pad(np.asarray(filtered, dtype=float), (0, blocks*width-n)).reshape(blocks, width)
-    c = dct(x, type=2, norm='ortho', axis=1)
+    from .portable_dsp import cosine_basis
+    c = x @ cosine_basis(width).T
     if keep == width:
         selected, positions = c, b''
     else:
@@ -101,7 +101,8 @@ def decode(packet, *, max_samples):
     else:
         c = np.zeros((blocks, width), dtype=float)
         np.put_along_axis(c, indices, selected, axis=1)
-    return idct(c, type=2, norm='ortho', axis=1).reshape(-1)[:n].view(FilteredReference)
+    from .rust_dsp import decode_coefficients
+    return decode_coefficients(c).reshape(-1)[:n].view(FilteredReference)
 
 
 class TemplateReferences:

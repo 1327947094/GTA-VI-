@@ -76,7 +76,6 @@ PYTHON_TOP_DIR = "python"
 #: (scripts/setup_runtime.py WHEELS) so behaviour does not drift between OSes.
 DEPENDENCIES = (
     ("numpy", "2.5.5"),
-    ("scipy", "1.18.1"),
     ("sounddevice", "0.5.6"),
     ("soundfile", "0.14.0"),
     ("srt", "3.5.3"),
@@ -85,12 +84,10 @@ DEPENDENCIES = (
     ("cffi", "2.1.1"),
     ("pycparser", "3.12"),
     ("typing-extensions", "4.16.0"),
-    ("numba", "0.68.1"),
-    ("llvmlite", "0.50.0"),
 )
 
 #: Exact macOS-wheel pins: distribution -> (version, filename, size, sha256).
-#: numpy/scipy use the ``macosx_14_0_arm64`` wheels (target is macOS 14.4+);
+#: numpy uses the ``macosx_14_0_arm64`` wheels (target is macOS 14.4+);
 #: sounddevice is the universal2 wheel that bundles libportaudio.dylib;
 #: soundfile is the arm64 wheel that bundles libsndfile_arm64.dylib.  The
 #: universal2 sounddevice wheel also carries PortAudio DLLs for Windows; the
@@ -99,8 +96,6 @@ DEPENDENCIES = (
 WHEEL_PINS = {
     "numpy": ("2.5.5", "numpy-2.5.5-cp312-cp312-macosx_14_0_arm64.whl", 5513680,
               "a3856a97e48ed8371c680fb04120b99fbcc29f2076ebe6dc3deb34f77947c5ca"),
-    "scipy": ("1.18.1", "scipy-1.18.1-cp312-cp312-macosx_14_0_arm64.whl", 20475078,
-              "7bbf207c4453ce1ad2e00b17313852b33310b83090c2311bdaf97f93c0380d12"),
     "sounddevice": ("0.5.6", "sounddevice-0.5.6-py3-none-macosx_10_6_x86_64.macosx_10_6_universal2.whl", 1009647,
                     "e3aef00ad8b1d1740eb66d9a7671eab88a4d2b8fa4ab33498d742e63b65c309c"),
     "soundfile": ("0.14.0", "soundfile-0.14.0-py2.py3-none-macosx_11_0_arm64.whl", 1103726,
@@ -115,10 +110,6 @@ WHEEL_PINS = {
                   "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"),
     "typing-extensions": ("4.16.0", "typing_extensions-4.16.0-py3-none-any.whl", 45571,
                           "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"),
-    "numba": ("0.68.1", "numba-0.68.1-cp312-cp312-macosx_12_0_arm64.whl", 2762483,
-              "7de5e5d00e6c8967fc861be2a015eb8ad701ab3cf65d7f4a2c4d950990cf65d3"),
-    "llvmlite": ("0.50.0", "llvmlite-0.50.0-cp312-cp312-macosx_12_0_arm64.whl", 40534277,
-                 "55f50a6b7c0b8de88b05d6bc407d70a60486ce024013997dc97e202bd187c75b"),
 }
 
 #: ``srt`` 3.5.3 is published as an sdist only (no wheel for any platform).
@@ -130,7 +121,6 @@ SRT_SDIST = ("srt", "3.5.3", "srt-3.5.3.tar.gz", 28296,
 #: distribution name -> import name used by the runtime probe.
 IMPORT_NAMES = {
     "numpy": "numpy",
-    "scipy": "scipy",
     "sounddevice": "sounddevice",
     "soundfile": "soundfile",
     "srt": "srt",
@@ -139,8 +129,6 @@ IMPORT_NAMES = {
     "cffi": "cffi",
     "pycparser": "pycparser",
     "typing-extensions": "typing_extensions",
-    "numba": "numba",
-    "llvmlite": "llvmlite",
 }
 
 VENDOR_GAMESUB = ROOT / "vendor" / "Veyra-LocalizationPlus" / "scripts" / "gamesub" / "python" / "gamesub"
@@ -149,7 +137,7 @@ UPSTREAM_COMMIT_FILE = ROOT / "vendor" / "Veyra-LocalizationPlus" / "UPSTREAM_CO
 
 
 def dependency_versions() -> dict:
-    """All 12 pinned distributions as ``{name: version}`` (ordered)."""
+    """All pinned distributions as ``{name: version}`` (ordered)."""
     return {name: version for name, version in DEPENDENCIES}
 
 

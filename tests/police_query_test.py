@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
-from scipy.ndimage import median_filter
+
 
 from gamesub.compact_postings import CompactPostings
 from gamesub.config import Config
@@ -48,7 +48,8 @@ class PoliceQueryTest(unittest.TestCase):
         for width in (1, 2, 10, 21, 65, 102):
             x = rng.normal(size=(width, 32)).T
             for spectrum in (x, np.rint(x), np.zeros_like(x)):
-                expected = median_filter(spectrum, size=(1, 21), mode='nearest')
+                expected = np.median(np.lib.stride_tricks.sliding_window_view(
+                    np.pad(spectrum, ((0,0),(10,10)), 'edge'), 21, axis=1), axis=-1)
                 np.testing.assert_array_equal(time_median21(spectrum), expected)
 
     @patch('gamesub.native_compat._load_library', return_value=None)

@@ -1,4 +1,32 @@
 // Shared drawing primitives for Direct2D and CoreGraphics.
+fn draw_presets(cv: &Canvas, ed: &Editor, bar: &BarGeom) {
+    #[cfg(windows)]
+    let center = DWRITE_TEXT_ALIGNMENT_CENTER;
+    #[cfg(target_os = "macos")]
+    let center = Align::Center;
+    for (preset, id, rect) in preset_buttons(ed, bar) {
+        let on = ed.draft.recognition_preset() == Some(preset);
+        let hot = ed.hover.as_deref() == Some(id);
+        let tint = if on { AMBER } else { TEXT1 };
+        let alpha = if on {
+            0.17
+        } else if hot {
+            0.12
+        } else {
+            0.04
+        };
+        cv.fill_rr(rect, 9. * cv.s, col(tint, alpha));
+        cv.stroke_rr(
+            rect,
+            9. * cv.s,
+            col(tint, if on { 0.48 } else { 0.12 }),
+            cv.s,
+        );
+        let ink = if on { AMBER_TEXT } else { TEXT1 };
+        let _ = cv.text_in(preset.label(), rect, 12. * cv.s, on, col(ink, 1.), center);
+    }
+}
+
 fn draw_fold_button(cv: &Canvas, ed: &Editor, bg: &BarGeom) {
     #[cfg(windows)]
     let center = DWRITE_TEXT_ALIGNMENT_CENTER;

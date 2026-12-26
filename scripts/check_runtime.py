@@ -43,7 +43,6 @@ def _check_layout() -> dict:
         "python312._pth",
         "python312.zip",
         "libs/numpy/__init__.py",
-        "libs/scipy/__init__.py",
         "libs/srt.py",
         "app/gamesub/__init__.py",
         "app/gamesub/veyra_worker.py",

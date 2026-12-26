@@ -300,6 +300,54 @@ class MusicContinuityTest(unittest.TestCase):
         self.assertEqual(self.tracker.line.audio_id, audio_id)
         return self.tracker.line
 
+    def test_music_mode_bridges_quiet_gap_and_recent_recovery_only(self):
+        self.tracker.music_mode = True
+        self.lock()
+        def confirm(now):
+            self.tracker.update(hit(now, now-2., "song-a"), now, continuity=self.playing)
+        confirm(3.)
+        confirm(3.5)
+        self.tracker.update(Evidence(), 4., silent=True, continuity=self.playing)
+        self.tracker.update(Evidence(), 6., continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOCKED")
+        confirm(6.5)
+        confirm(7.)
+        confirm(7.5)
+        self.tracker.update(Evidence(), 28., continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOCKED")
+        self.tracker.update(Evidence(), 29.5, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOST")
+
+    def test_stable_song_drops_before_late_dispatch(self):
+        self.lock()
+        for now in (3., 3.5):
+            self.tracker.update(hit(now, now-2., "song-a"), now, continuity=self.playing)
+        self.tracker.update(Evidence(), 4.75, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOCKED")
+        self.tracker.update(Evidence(), 5., continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOST")
+        self.assertIsNotNone(self.tracker.reanchor_hint(5.))
+        self.tracker.police_at = 6.
+        self.tracker.update(Evidence(), 6., continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOST")
+
+    def test_recent_dispatch_preserves_masked_stable_song(self):
+        self.lock()
+        for now in (3., 3.5):
+            self.tracker.update(hit(now, now-2., "song-a"), now, continuity=self.playing)
+        self.tracker.police_at = 2.75
+        self.tracker.update(Evidence(), 6., continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOCKED")
+
+    def test_withdrawn_song_discards_cached_lyric(self):
+        from threading import Condition
+        from types import SimpleNamespace
+        from gamesub.multi import Channel
+        channel = SimpleNamespace(cv=Condition(), resource=SimpleNamespace(id="music"),
+                                  published=Display(), presentation=object())
+        self.assertIsNone(Channel.caption(channel, 5., 0.))
+        self.assertIsNone(channel.presentation)
+
     def test_dispatch_only_bridges_an_existing_song_for_a_bounded_time(self):
         self.lock()
         self.tracker.police_at = 9.0

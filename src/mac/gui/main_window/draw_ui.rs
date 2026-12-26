@@ -389,6 +389,8 @@ pub(super) fn draw_frame(
         let enabled_kinds = ctx.config.enabled_region_keys().len();
         let (label, dotcolor, textcolor) = if importing {
             ("正在导入…".to_string(), theme::AMBER, theme::AMBER)
+        } else if let Some(preset) = ctx.config.recognition_preset().filter(|_| all_ready) {
+            (preset.label().to_string(), theme::SUCCESS, theme::SUCCESS_SOFT_TEXT)
         } else if all_ready && enabled_kinds > 0 && enabled_kinds < 4 {
             (format!("已启用 {} 类", enabled_kinds), theme::SUCCESS, theme::SUCCESS_SOFT_TEXT)
         } else if all_ready {

@@ -5,7 +5,7 @@ from math import gcd
 import sqlite3, json
 from pathlib import Path
 import numpy as np
-from scipy.signal import resample_poly
+from .rust_dsp import resample_poly
 from .vendor.landmark import Analyzer, landmarks2hashes
 from .overlap import verify_position, verify_index_position
 
@@ -112,6 +112,18 @@ class Library:
         except BaseException:
             self.db.close()
             raise
+
+    def enable_live_spectrum(self):
+        """Keep the declared offline analyzer and custom readers unchanged."""
+        from .rust_dsp import spectral_library
+        if type(self.an) is Analyzer and spectral_library() is not None:
+            from .police_fingerprint import fast_analyzer
+            for name in ('an', 'overlap_an'):
+                current = getattr(self, name)
+                if type(current) is Analyzer:
+                    analyzer = fast_analyzer(current.density)
+                    analyzer.target_sr = self.cfg.rate
+                    setattr(self, name, analyzer)
 
     def _load_tracks(self):
         self.tracks={n:(i,title,d) for n,i,title,d in self.db.execute('SELECT n,id,title,duration FROM tracks')}
@@ -361,6 +373,8 @@ class Library:
             from .npc_native import packed_probe
             anchor = self.by_id[expected[0]] if expected is not None else -1
             pruned = packed_probe(index, query, c.min_votes//2, anchor)
+        if pruned is None and hasattr(self, '_probe_votes'):
+            pruned = self._probe_votes(query, expected)
         votes, scores = pruned if pruned is not None else self._votes(query)
         if not votes: return Evidence()
         # Combine ±1 frame, then compare independent positions INCLUDING positions within a track.

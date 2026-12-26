@@ -127,7 +127,7 @@ const CAT_CHIP_W: f32 = 42.0;
 const CAT_CHIP_GAP: f32 = 5.0;
 const CAT_CHIP_H: f32 = 28.0;
 const CAT_GROUP_W: f32 = CAT_LABEL_W + CAT_GAP + 4.0 * CAT_CHIP_W + 3.0 * CAT_CHIP_GAP;
-const CAT_HINT: &str = "识别运行中，停止识别后可修改类别";
+const CAT_HINT: &str = "停止识别后可切换模式和类别";
 
 // ---- public API ------------------------------------------------------------
 
@@ -912,6 +912,7 @@ enum BotCtl {
     Delay(i32),
     /// Toggle one recognition category in `draft.enabled_kinds`.
     Category(RegionKey),
+    Preset(RecognitionPreset),
     /// Non-interactive note drawn when the categories are locked (hit kind "note").
     CategoryHint,
 }
@@ -1312,7 +1313,7 @@ fn bar_geom_for(s: f32, cw: f32, ch: f32) -> BarGeom {
     // Category toggles live in the first row's free gap: after the title /
     // subtitle block and before the right-hand button group.
     let cat_y = y + 19.0 * s;
-    let free_l = rect.x + 250.0 * s;
+    let free_l = rect.x + 284.0 * s;
     let free_r = restore.x - 12.0 * s;
     let group_w = CAT_GROUP_W * s;
     let cat_x = if free_r - free_l >= group_w {
@@ -2199,6 +2200,11 @@ fn dispatch(ed: &mut Editor, act: &Act) -> Option<EditorOutcome> {
                         if let Some(next) = toggled_kinds(&ed.draft, k) {
                             ed.draft.enabled_kinds = next;
                         }
+                    }
+                }
+                BotCtl::Preset(preset) => {
+                    if !ed.categories_locked {
+                        ed.draft.enabled_kinds = preset.kinds().iter().map(|k| k.to_string()).collect();
                     }
                 }
                 BotCtl::CategoryHint => {}

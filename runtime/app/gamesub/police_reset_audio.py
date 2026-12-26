@@ -5,7 +5,7 @@ from contextlib import closing
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.signal import butter, correlate, sosfiltfilt
+from .rust_dsp import correlate, zero_phase
 
 from .fingerprint import mono
 
@@ -15,12 +15,21 @@ LOOKBACK = 2.8
 MIN_CORRELATION = .74
 MIN_HALF_CORRELATION = .72
 MIN_CONFIRM_CORRELATION = .60
-_SOS = butter(3, (110, 220), btype='bandpass', fs=RATE, output='sos')
-_CONFIRM_SOS = butter(3, (185, 350), btype='bandpass', fs=RATE, output='sos')
+# Third-order Butterworth bands at 2400 Hz: 110–220 Hz and 185–350 Hz.
+_SOS = np.array([
+    [0.002283150738970768, 0.004566301477941536, 0.002283150738970768, 1.0, -1.6028733625448195, 0.7467354177837219],
+    [1.0, 0.0, -1.0, 1.0, -1.5588131168704664, 0.8326173855031033],
+    [1.0, -2.0, 1.0, 1.0, -1.817350099264267, 0.902337294828037],
+])
+_CONFIRM_SOS = np.array([
+    [0.00683342227215164, 0.01366684454430328, 0.00683342227215164, 1.0, -1.283949800111833, 0.6401416419990013],
+    [1.0, 0.0, -1.0, 1.0, -1.1213393181085647, 0.7694796066130377],
+    [1.0, -2.0, 1.0, 1.0, -1.6200441857034065, 0.8496761719535693],
+])
 
 
 def _filter(samples, sos):
-    return sosfiltfilt(sos, samples).astype(np.float32)
+    return zero_phase(sos, samples).astype(np.float32)
 
 
 def _norm(v):
@@ -91,7 +100,7 @@ class PoliceResetAudio:
             if len(y) < width:
                 continue
             denom = _norm(ref)*np.sqrt(np.maximum(energy[width:]-energy[:-width], 1e-8))
-            whole = correlate(low, ref, mode='valid', method='fft')/denom
+            whole = correlate(low, ref)/denom
             ix = int(np.argmax(whole))
             score = float(whole[ix])
             if score < MIN_CORRELATION and not diagnostics:

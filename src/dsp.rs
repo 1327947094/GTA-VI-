@@ -1,5 +1,84 @@
-//! Native police query kernels. Python owns all input and output buffers.
+//! Native audio kernels. Python owns all input and output buffers.
+mod police_index;
+mod postings;
+mod spectrum;
+mod waveform;
 use std::{cmp::Reverse, collections::HashMap, slice};
+
+const HASHES: usize = 1 << 20;
+
+/// # Safety
+/// Input has n aligned u32 entries. Counts is a disjoint writable array of HASHES u32s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn veyra_count_v1(data: *const u32, n: usize, counts: *mut u32) -> i32 {
+    if data.is_null() || counts.is_null() || n > u32::MAX as usize {
+        return -1;
+    }
+    let data = unsafe { slice::from_raw_parts(data, n) };
+    let counts = unsafe { slice::from_raw_parts_mut(counts, HASHES) };
+    counts.fill(0);
+    for &word in data {
+        counts[word as usize & (HASHES - 1)] += 1;
+    }
+    0
+}
+
+/// # Safety
+/// Disjoint aligned arrays: n input words, m track boundaries, HASHES flags,
+/// HASHES writable positions and capacity writable output words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn veyra_invert_v1(
+    data: *const u32,
+    n: usize,
+    tracks: *const u32,
+    m: usize,
+    hot: *const u8,
+    positions: *mut u64,
+    result: *mut u32,
+    capacity: usize,
+    bits: u32,
+) -> i32 {
+    if data.is_null()
+        || tracks.is_null()
+        || hot.is_null()
+        || positions.is_null()
+        || result.is_null()
+        || !(1..=12).contains(&bits)
+        || m < 2
+        || m - 2 > (u32::MAX >> bits) as usize
+        || n > u32::MAX as usize
+        || capacity > n
+    {
+        return -1;
+    }
+    let data = unsafe { slice::from_raw_parts(data, n) };
+    let tracks = unsafe { slice::from_raw_parts(tracks, m) };
+    let hot = unsafe { slice::from_raw_parts(hot, HASHES) };
+    let positions = unsafe { slice::from_raw_parts_mut(positions, HASHES) };
+    let result = unsafe { slice::from_raw_parts_mut(result, capacity) };
+    if tracks[0] != 0 || tracks[m - 1] as usize != n {
+        return -1;
+    }
+    for (track, ends) in tracks.windows(2).enumerate() {
+        let Some(words) = data.get(ends[0] as usize..ends[1] as usize) else {
+            return -1;
+        };
+        for &word in words {
+            let hash = word as usize & (HASHES - 1);
+            if hot[hash] != 0 {
+                continue;
+            }
+            let frame = word >> 20;
+            let pos = positions[hash];
+            if frame >= 1 << bits || pos >= capacity as u64 {
+                return -1;
+            }
+            result[pos as usize] = ((track as u32) << bits) | frame;
+            positions[hash] += 1;
+        }
+    }
+    0
+}
 
 fn rank(keys: &mut [i64], minimum: usize, limit: usize) -> Vec<i64> {
     keys.sort_unstable();

@@ -278,14 +278,14 @@ class InfoPlistTests(unittest.TestCase):
 class PinTests(unittest.TestCase):
     def test_dependency_set_matches_worker_contract(self):
         expected = {
-            "numpy": "2.5.5", "scipy": "1.18.1", "numba": "0.68.1", "llvmlite": "0.50.0",
+            "numpy": "2.5.5",
             "typing-extensions": "4.16.0", "sounddevice": "0.5.6", "soundfile": "0.14.0",
             "psutil": "7.2.2", "srt": "3.5.3", "webvtt-py": "0.8.0", "cffi": "2.1.1",
             "pycparser": "3.12",
         }
         self.assertEqual(common.dependency_versions(), expected)
         self.assertNotIn("pyaudiowpatch", common.dependency_versions())
-        self.assertEqual(len(common.DEPENDENCIES), 12)
+        self.assertEqual(len(common.DEPENDENCIES), 9)
 
     def test_wheel_pins_are_complete_and_arm64_capable(self):
         pinned = set(common.dependency_versions()) - {"srt"}
@@ -321,7 +321,7 @@ class PruneWindowsLauncherTests(Tmp):
             "pip/_vendor/distlib/__init__.py": b"# distlib\n",
             "numpy/__init__.py": b"# numpy\n",
             "numpy/_core/_multiarray_umath.cpython-312-darwin.so": b"\xcf\xfa\xed\xfe",
-            "numba/_dispatcher.cpython-312-darwin.so": b"\xcf\xfa\xed\xfe",
+            "numpy/_example.cpython-312-darwin.so": b"\xcf\xfa\xed\xfe",
             "_sounddevice_data/portaudio-binaries/libportaudio64bit.dll": b"MZ",
             "sounddevice.py": b"# sd\n",
         }
@@ -571,7 +571,7 @@ class ZipAuditTests(Tmp):
     def test_marker_rules(self):
         cases = (
             marker_bytes(platform="windows-x64"),
-            marker_bytes(wheels={k: v for k, v in common.dependency_versions().items() if k != "numba"}),
+            marker_bytes(wheels={k: v for k, v in common.dependency_versions().items() if k != "numpy"}),
             marker_bytes(python_version="3.13.0"),
             marker_bytes().replace(common.PYTHON_SHA256.encode(), b"0" * 64),
             b"not json",
@@ -629,7 +629,7 @@ class ChecksumAndVerifyTests(Tmp):
         code, out, err = self.run_verify(["--zip", str(archive), "--version", "0.6.1", "--sums", str(sums)])
         self.assertEqual(code, 0, err)
         self.assertIn("OK: archive", out)
-        self.assertIn("platform: macos-arm64 | CPython 3.12.16 | 12 dependencies", out)
+        self.assertIn("platform: macos-arm64 | CPython 3.12.16 | 9 dependencies", out)
         self.assertIn(common.sha256_file(archive), out)
         self.assertEqual(err, "")
 
@@ -960,7 +960,7 @@ class ScriptCliTests(Tmp):
             self.assertIn(name, result.stdout)
             self.assertIn(version, result.stdout)
         self.assertIn("pyaudiowpatch is NOT installed on macOS", result.stdout)
-        self.assertEqual(result.stdout.count("sha256 "), 13)  # 12 deps + python archive
+        self.assertEqual(result.stdout.count("sha256 "), 10)  # 9 deps + python archive
         for script in ("setup_runtime_macos.py", "package_macos.py", "verify_macos_release.py"):
             result = self.run_script(SCRIPTS / script, "--help")
             self.assertEqual(result.returncode, 0, (script, result.stderr))

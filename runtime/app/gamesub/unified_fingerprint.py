@@ -93,6 +93,7 @@ class UnifiedTargetLibrary(TargetLibrary):
 
     def _verify(self, candidates, y, end):
         verified = []
+        prepared = {}
         for row in candidates:
             internal = self.tracks[row['n']][0]
             public, variant = self.identities[row['n']]
@@ -101,7 +102,9 @@ class UnifiedTargetLibrary(TargetLibrary):
             reference = self.references(internal) if self.references else None
             if reference is None:
                 continue
-            result = self.verifier(y, reference, row['position'])
+            onset = row['count'] >= 2*self.cfg.min_votes and not row.get('early_retry')
+            result = self.verifier(y, reference, row['position'],
+                                   strong_onset=onset, prepared=prepared)
             if result and (not result['short_reference'] or row['count'] >= self.cfg.min_votes):
                 if row.get('early_retry'):
                     # For this one-shot retry, no old hashes are fresh votes.

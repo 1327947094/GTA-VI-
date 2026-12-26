@@ -5,7 +5,7 @@ from math import gcd
 from functools import lru_cache
 import threading
 import numpy as np
-from scipy.signal import resample_poly
+from .rust_dsp import resample_poly
 
 
 def group_channels(channels):

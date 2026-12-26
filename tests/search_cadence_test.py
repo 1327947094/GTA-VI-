@@ -62,6 +62,44 @@ def _channel(resource_id, engine, peer=None):
 
 
 class SearchCadenceTest(unittest.TestCase):
+    def test_presets_follow_active_resources_and_bound_game_work(self):
+        engine = _Engine(Timeline(), None)
+        music = _channel("music", engine)
+        radio = _channel("radio", engine)
+        group = types.SimpleNamespace(channels=[radio, music])
+        MultiEngine._link_search_peers(group)
+        music.music_until = 200.
+        for end in (1., 30.):
+            radio._update_search_state(engine, end)
+            self.assertEqual(radio.interval, .25)
+        radio.last_full_search = 30.
+        self.assertTrue(radio._short_search(30.25))
+        self.assertFalse(radio._short_search(30.5))
+        group.channels.extend([_channel("npc", engine), _channel("police_unified", engine)])
+        MultiEngine._link_search_peers(group)
+        radio._update_search_state(engine, 31.)
+        self.assertEqual(radio.interval, .5)
+        self.assertFalse(music.music_mode)
+        music.published = engine.d
+        music.pending = None
+        music._fast_active = True
+        music.last_full_search = 31.
+        self.assertFalse(music._short_search(32.))
+        npc = group.channels[2]
+        npc.published = Display()
+        npc.published.work_ms = 260.
+        self.assertTrue(music._short_search(33.))
+        self.assertFalse(music._short_search(33.5))
+        music._update_search_state(engine, 33.5)
+        self.assertEqual(music.interval, .5)
+        npc.published.work_ms = 50.
+        music._update_search_state(engine, 33.75)
+        self.assertEqual(music.interval, .25)
+        engine.d.work_ms = 300.
+        self.assertTrue(music._short_search(35.))
+        music._update_search_state(engine, 35.)
+        self.assertEqual(music.interval, .5)
+
     def test_music_search_uses_quarter_second_until_budget(self):
         engine = _Engine(Timeline("LOST"), None)
         channel = _channel("music", engine)

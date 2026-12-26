@@ -1,6 +1,5 @@
 """Expand a portable download once, before the player starts."""
 import argparse
-from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -95,27 +94,38 @@ def decode_track(source, packed, offsets):
             raise ValueError('Trailing data in compressed GameSub index')
 
 
-@lru_cache(maxsize=1)
 def candidate_kernels():
-    from numba import njit
+    """Bound the temporary arrays when restoring resources without native DSP."""
+    import numpy as np
+    from . import rust_dsp
+    block = 1 << 18
 
-    @njit
     def count_hashes(data, counts):
-        for value in data:
-            counts[value & (HASHES-1)] += 1
+        if rust_dsp.count_hashes(data, counts):
+            return
+        counts.fill(0)
+        for start in range(0, len(data), block):
+            np.add.at(counts, data[start:start+block] & (HASHES-1), 1)
 
-    @njit
     def invert(data, tracks, hot, positions, result, bits, frame_limit):
-        for track in range(len(tracks)-1):
-            for i in range(tracks[track], tracks[track+1]):
-                value = data[i]
-                h = value & (HASHES-1)
-                if not hot[h]:
-                    frame = value >> HASH_BITS
-                    if frame >= frame_limit or positions[h] >= len(result):
-                        raise ValueError('Invalid candidate frame or offset')
-                    result[positions[h]] = (track << bits) | frame
-                    positions[h] += 1
+        if rust_dsp.invert(data, tracks, hot, positions, result, bits):
+            return
+        # Stable sorting preserves track and frame order, even across blocks.
+        for start in range(0, len(data), block):
+            words = data[start:start+block]
+            hashes = words & (HASHES-1)
+            keep = np.flatnonzero(~hot[hashes])
+            if not len(keep):
+                continue
+            order = keep[np.argsort(hashes[keep], kind='stable')]
+            frames = words[order] >> HASH_BITS
+            keys, first, sizes = np.unique(hashes[order], return_index=True, return_counts=True)
+            if np.any(frames >= frame_limit) or np.any(positions[keys]+sizes.astype(np.uint64) > len(result)):
+                raise ValueError('Invalid candidate frame or offset')
+            owners = np.searchsorted(tracks, start+order, side='right')-1
+            dest = np.repeat(positions[keys].astype(np.int64)-first, sizes)+np.arange(len(order))
+            result[dest] = (owners << bits) | frames
+            positions[keys] += sizes.astype(np.uint64)
 
     return count_hashes, invert
 

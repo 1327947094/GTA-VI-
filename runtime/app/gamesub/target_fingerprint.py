@@ -15,12 +15,10 @@ from pathlib import Path
 import time
 
 import numpy as np
-from scipy import signal
-from scipy.ndimage import gaussian_filter1d
 
 from .fingerprint import Evidence, HOP, Library, Match, mono
 from .police_fingerprint import fast_analyzer, preparation_mono
-from .vendor import stft
+from . import rust_dsp
 from .vendor.landmark import landmarks2hashes
 from .spectral_templates import SHORT_SECONDS, verify as verify_spectral
 from .waveform_templates import FilteredReference
@@ -63,13 +61,17 @@ class TargetExtractor:
         self.an = fast_analyzer(140 if mode == 'adaptive' else density)
         self.window = np.hanning(514)[1:-1]
 
-    def __call__(self, y):
+    def __call__(self, y, *, spectra=None, shift=0):
         if len(y) < 512 or not np.any(y):
             return []
+        s = spectra.get(shift) if spectra is not None else None
+        if s is None:
+            s = rust_dsp.magnitude(y, self.window, HOP)
+            if spectra is not None:
+                spectra[shift] = s
         if self.mode in ('raw', 'adaptive'):
-            peaks = self.an.find_peaks(y, self.rate)
+            peaks = self.an.find_peaks(y, self.rate, spectrum=s, spectra=spectra, shift=shift)
         else:
-            s = np.abs(stft.stft(y, n_fft=512, hop_length=HOP, window=self.window))
             s = np.log(np.maximum(s, max(1e-15, s.max())/1e6))
             s -= s.mean()
             if self.mode in ('whitened', 'combined'):
@@ -77,8 +79,8 @@ class TargetExtractor:
                 # This changes only the additional query lane.
                 from .native_compat import time_median21
                 s -= .65*time_median21(s)
-                s -= .35*gaussian_filter1d(s, 5, axis=0)
-            s = signal.lfilter([1, -1], [1, -.98], s, axis=1)[:-1]
+                s -= .35*rust_dsp.smooth(s)
+            s = rust_dsp.onset(s)
             if self.mode in ('weighted', 'combined'):
                 hz = np.arange(len(s))*self.rate/512
                 prior = np.clip(np.minimum((hz-180)/220, (3800-hz)/500), 0, 1)
@@ -90,16 +92,11 @@ class TargetExtractor:
                 for low, high in ((250, 750), (750, 1500), (1500, 2250), (2250, 3500)):
                     first, last = round(low*512/self.rate), round(high*512/self.rate)
                     part = s[first:last]
-                    p = self.an._decaying_threshold_fwd_prune(part, decay)
-                    p = self.an._decaying_threshold_bwd_prune_peaks(part, p, decay)
-                    cols, freqs = np.nonzero(p.T)
+                    cols, freqs = self.an.peak_points(part, decay).T
                     points.extend(zip(cols.tolist(), (freqs+first).tolist()))
                 peaks = sorted(points)
             else:
-                p = self.an._decaying_threshold_fwd_prune(s, decay)
-                p = self.an._decaying_threshold_bwd_prune_peaks(s, p, decay)
-                cols, freqs = np.nonzero(p.T)
-                peaks = np.column_stack((cols, freqs)).tolist()
+                peaks = self.an.peak_points(s, decay)
         return landmarks2hashes(self.an.peaks2landmarks(peaks))
 
 
@@ -108,12 +105,13 @@ def center_component(stereo, rate):
     stereo = np.asarray(stereo, dtype=np.float32)
     if stereo.ndim != 2 or stereo.shape[1] != 2:
         raise ValueError('Two-channel audio required')
-    _, _, z = signal.stft(stereo.T, rate, nperseg=512, noverlap=384)
+    from .portable_dsp import stft, istft, box_mean
+    z = stft(stereo.T, 128)
     mid, side = z.mean(0), (z[0]-z[1])/2
-    pm = signal.convolve2d(abs(mid)**2, np.ones((3, 3))/9, mode='same', boundary='symm')
-    ps = signal.convolve2d(abs(side)**2, np.ones((3, 3))/9, mode='same', boundary='symm')
+    pm = box_mean(abs(mid)**2)
+    ps = box_mean(abs(side)**2)
     gain = np.clip(1-.8*ps/(pm+1e-15), .15, 1)
-    _, y = signal.istft(mid*gain, rate, nperseg=512, noverlap=384)
+    y = istft(mid*gain, 128)
     return y[:len(stereo)].astype(np.float32)
 
 
@@ -177,7 +175,7 @@ def _window_energy(test, width):
     """
     shifts=len(test)-width
     if shifts>=width:  # unusually wide search; same original convolution
-        return signal.convolve(test*test,np.ones(width),mode='valid',method='fft')
+        return rust_dsp.correlate(test*test, np.ones(width))
     energy=np.empty(shifts+1,dtype=np.float64)
     edge=test[:shifts]
     energy[:-1]=np.cumsum((edge*edge)[::-1],dtype=np.float64)[::-1]
@@ -193,16 +191,15 @@ class WaveformVerifier:
     """Independent PCM evidence in a small neighborhood of a retrieved position."""
     def __init__(self, rate, options):
         self.rate, self.options = rate, options
-        self.sos = signal.butter(4, [300, min(3500, .45*rate)], fs=rate,
-                                 btype='bandpass', output='sos')
+        self.sos = rust_dsp.police_filter(rate)
 
     def _filter(self, x):
         if isinstance(x, FilteredReference):
             return np.asarray(x, dtype=float)
         # Gain and polarity invariant; emphasize transients over engine hum.
-        return signal.lfilter([1, -.9], [1], signal.sosfilt(self.sos, x)).astype(float)
+        return rust_dsp.bandpass(x, self.sos)
 
-    def __call__(self, query, reference, position):
+    def __call__(self, query, reference, position, *, strong_onset=False, prepared=None):
         opt, sr = self.options, self.rate
         radius = round(opt.tolerance*sr)
         origin = round(position*sr)-len(query)
@@ -214,12 +211,26 @@ class WaveformVerifier:
         # view may nominate them, but confirmation needs >=75% PCM coverage,
         # stronger correlation, stronger temporal decoys and ordinary votes.
         minimum = min(opt.minimum_overlap, max(.3, .55*seconds)) if short else opt.minimum_overlap
+        # Long dispatches can be nominated from their opening phrase only
+        # with strong independent fingerprint and waveform evidence.
+        early = (strong_onset and not short and last-first < round(minimum*sr)
+                 and position <= minimum+2*opt.tolerance)
+        if early:
+            minimum = .75
         if last-first < round(minimum*sr):
             return None
-        q, x = self._filter(query), self._filter(reference)
+        # Defer filtering until a candidate passes the overlap gate. The
+        # caller owns this cache for one PCM view and one verifier batch.
+        if prepared is None:
+            q = self._filter(query)
+        else:
+            if 'query' not in prepared:
+                prepared['query'] = self._filter(query)
+            q = prepared['query']
+        x = self._filter(reference)
         ref = x[origin+first:origin+last]
         test = q[first-radius:last+radius]
-        numerator = signal.correlate(test, ref, mode='valid', method='fft')
+        numerator = rust_dsp.correlate(test, ref)
         energy = _window_energy(test,len(ref))
         scores = numerator/np.sqrt(np.maximum(1e-20, energy*np.dot(ref, ref)))
         k = int(np.argmax(abs(scores)))
@@ -231,8 +242,8 @@ class WaveformVerifier:
         decoys = [abs(float(np.dot(aligned, np.roll(ref, round(s*sr)))))/norm
                   for s in (.23, .41, .67, .89)]
         floor = max(.015, float(np.median(decoys)))
-        correlation = max(opt.correlation, .55) if short else opt.correlation
-        ratio = max(opt.decoy_ratio, 4.) if short else opt.decoy_ratio
+        correlation = max(opt.correlation, .55) if short or early else opt.correlation
+        ratio = max(opt.decoy_ratio, 4.) if short or early else opt.decoy_ratio
         if corr < correlation or corr < ratio*floor:
             return None
         coverage = (last-first)/len(reference)
@@ -242,21 +253,28 @@ class WaveformVerifier:
                     can_confirm=not short or coverage >= .75)
 
 
-def short_pair(verifier, pcm, reference, position, full_position, *, new_seconds=None):
-    """Fit the first half; score later, unused samples at that exact lag."""
+def short_pair(verifier, pcm, reference, position, full_position, *, new_seconds=None, opening=False):
+    """Fit a prefix and score later, unused samples at that exact lag."""
     sr, opt = verifier.rate, verifier.options
+    if opening:
+        # Size the prefix from fingerprints alone, never the fitted PCM lag.
+        reference = reference[:round(position*sr)]
     q, ref = verifier._filter(pcm), verifier._filter(reference)
     n = len(ref)
     radius = round(opt.tolerance*sr)
     nominal = len(q)-round(position*sr)
     lo, split = max(0, radius-nominal), n//2
     need = max(round(.15*sr), (n+3)//4)
+    if opening:
+        # Fit only the first 300 ms, leaving a longer holdout even when
+        # the most recent syllable is masked by music.
+        split = need = round(.30*sr)
     search_end = nominal+split+radius
     if split-lo < need or search_end > len(q):
         return None
     train = ref[lo:split]
     search = q[nominal+lo-radius:search_end]
-    dots = signal.correlate(search, train, mode='valid', method='fft')
+    dots = rust_dsp.correlate(search, train)
     energy = _window_energy(search, len(train))
     best = int(np.argmax(abs(dots)/np.sqrt(np.maximum(1e-20, energy*np.dot(train,train)))))
     origin = nominal+best-radius
@@ -285,6 +303,8 @@ def short_pair(verifier, pcm, reference, position, full_position, *, new_seconds
         # continuation of at least 150 ms; use the existing fresh-PCM floor
         # for >=80 ms (.35), with the short-reference decoy margin as well.
         minimum = max(.55,opt.correlation) if start == lo else max(.35,opt.correlation)
+        if opening:
+            minimum = max(minimum, .65 if start == lo else .45)
         if corr < minimum or corr < max(4.,opt.decoy_ratio)*max(.015,float(np.median(decoys))):
             return None
         correlations.append(float(corr))
@@ -307,12 +327,14 @@ class TargetLibrary(Library):
         super().__init__(path, cfg, readonly=True)
         # Equivalent peak loops are already checked against the stock analyzer.
         self.an = fast_analyzer(cfg.density)
-        self.overlap_an = fast_analyzer(cfg.overlap_density) if self.overlap_an else None
+        self._dense = TargetExtractor(cfg.rate, cfg.overlap_density, 'raw') if self.overlap_an else None
+        self.overlap_an = self._dense.an if self._dense else None
         self.options = options or TargetOptions()
         self.references = references
         self.spectral_references = None
         self.posting_index = posting_index
         self._posting_file = None
+        self._police_reader = None
         self._read_run = None
         self.track_postings = getattr(posting_index, 'track_postings', None)
         self.raw = TargetExtractor(cfg.rate, cfg.density, 'raw')
@@ -331,6 +353,8 @@ class TargetLibrary(Library):
 
     def close(self):
         try:
+            if getattr(self, '_police_reader', None):
+                self._police_reader.close()
             if self._posting_file is not None:
                 self._read_run.cache_clear()
                 self._posting_file.close()
@@ -457,15 +481,21 @@ class TargetLibrary(Library):
             return grouped_votes(query, self.posting_index)
         return super()._votes(query)
 
-    def _add(self, query, y, extractor, shifts):
+    def _add(self, query, y, extractor, shifts, *, spectra=None):
         for shift in shifts:
             samples = y[shift:]
             cache = getattr(self, 'query_cache', None)
             if cache is not None and isinstance(extractor, TargetExtractor):
+                digest = spectra.get(('digest', shift)) if spectra is not None else None
+                if digest is None:
+                    digest = hashlib.blake2b(samples.tobytes(), digest_size=16).digest()
+                    if spectra is not None:
+                        spectra['digest', shift] = digest
                 key = ('target-extraction', type(extractor).__qualname__, extractor.rate,
-                       extractor.an.density, extractor.mode,
-                       hashlib.blake2b(samples.tobytes(), digest_size=16).digest())
-                rows = cache.once(key, lambda: extractor(samples))
+                       extractor.an.density, extractor.mode, digest)
+                rows = cache.once(key, lambda: extractor(samples, spectra=spectra, shift=shift))
+            elif isinstance(extractor, TargetExtractor):
+                rows = extractor(samples, spectra=spectra, shift=shift)
             else:
                 rows = extractor(samples)
             if isinstance(rows, np.ndarray):
@@ -500,12 +530,18 @@ class TargetLibrary(Library):
 
     def _packed_candidates(self, query, minimum_votes):
         """Batch the capped posting lookups while retaining query and tie order."""
-        from . import rust_dsp
         index = self.posting_index
         pairs = [(h, t) for h, times in query.items() if 0 <= h < len(index.counts)
                  for t in times]
         if not pairs:
             return [], {}, {}
+        if isinstance(index.packed, np.memmap) and index.packed.nbytes >= STREAM_POSTINGS_BYTES:
+            if getattr(self, '_police_reader', None) is None:
+                self._police_reader = rust_dsp.PoliceReader.open(index) or False
+            if self._police_reader and self._police_reader.index is index:
+                native = self._police_reader.probe(pairs, minimum_votes, self.options.offset_limit)
+                if native is not None:
+                    return native
         hashes, times = np.asarray(pairs, dtype=np.int64).T
         starts = index.offsets[hashes].astype(np.int64)
         sizes = index.offsets[hashes+1].astype(np.int64) - starts
@@ -731,7 +767,10 @@ class TargetLibrary(Library):
         if len(y) < 512 or not np.any(y):
             return Evidence()
         query = defaultdict(set)
-        self._add(query, y, self.raw, (0, HOP//2))
+        # Only these two phases recur in the rescue lanes. Never reuse PCM
+        # across channels, capture windows or different sample offsets.
+        spectra = {}
+        self._add(query, y, self.raw, (0, HOP//2), spectra=spectra)
         duration = len(y)/self.cfg.rate
         found = self._verify(self._candidates(query, duration), y, end)
         if found is None and (self.options.extra_phases or self.options.extraction != 'raw'):
@@ -739,17 +778,30 @@ class TargetLibrary(Library):
             if self.options.extra_phases:
                 self._add(query, y, self.raw, (HOP//4, 3*HOP//4))
             if self.options.extraction != 'raw':
-                self._add(query, y, self.target, (0, HOP//2))
+                self._add(query, y, self.target, (0, HOP//2), spectra=spectra)
             # Retain the existing raw high-density rescue as well. Target-band
             # pruning can miss peaks that the original 140-density pass finds.
             if self.overlap_an is not None and self.options.extraction != 'adaptive':
-                self._add(query, y, lambda a: self._hashes(a, self.overlap_an), (0, HOP//2))
+                self._add(query, y, self._dense, (0, HOP//2), spectra=spectra)
             found = self._verify(self._candidates(query, duration), y, end)
         self.last_diagnostics['query_hashes'] = len(query)
         self.last_diagnostics['work_ms'] = (time.perf_counter()-started)*1000
         can_lock = self.last_diagnostics.get('verification', {}).get('can_confirm', True)
         if expected is None:
-            return Evidence(found, ambiguous=self.last_diagnostics['ambiguous'], can_lock=can_lock)
+            diag = self.last_diagnostics
+            pair = None
+            if (found and can_lock and not diag['ambiguous'] and not found.runner_up
+                    and found.reference_id and found.matched_hash_count >= 2*self.cfg.min_votes
+                    and diag.get('verified_source_positions') == 1):
+                v = diag['verification']
+                if (not v['short_reference'] and .75 <= v['overlap'] < self.options.minimum_overlap
+                        and v['correlation'] >= .60 and found.evidence_age <= .25):
+                    pair = short_pair(self.verifier, y, self.references(found.reference_id),
+                                      diag['fingerprint_position'], v['position'], opening=True)
+                    if pair:
+                        diag['opening_split'] = pair
+            return Evidence(found, ambiguous=diag['ambiguous'], can_lock=can_lock,
+                            split_pcm_confirmed=pair is not None)
         aid, position = expected
         # An independently verified continuation needs no switch election.
         if found and found.audio_id == aid and abs(found.offset_seconds-position) < self.cfg.jump:

@@ -3,16 +3,21 @@ import base64
 from math import gcd
 
 import numpy as np
-from scipy import signal
+from .rust_dsp import resample_poly, zero_phase, correlate
 
 RATE = 5000
-FILTER = signal.butter(3, (145, 2050), btype='bandpass', fs=RATE, output='sos')
+# Third-order Butterworth bandpass, 145–2050 Hz at 5000 Hz.
+FILTER = np.array([
+    [0.46451845307302103, 0.9290369061460421, 0.46451845307302103, 1.0, 1.334765717488574, 0.5876144677998183],
+    [1.0, 0.0, -1.0, 1.0, -0.29390000764226876, -0.4364736280837685],
+    [1.0, -2.0, 1.0, 1.0, -1.8070542247163999, 0.838242257558019],
+])
 
 
 def bandlimited(pcm, rate):
     divisor = gcd(RATE, rate)
-    x = signal.resample_poly(pcm, RATE//divisor, rate//divisor) if rate != RATE else pcm
-    return signal.sosfiltfilt(FILTER, x).astype(np.float32)
+    x = resample_poly(pcm, RATE//divisor, rate//divisor) if rate != RATE else pcm
+    return zero_phase(FILTER, x).astype(np.float32)
 
 
 def encode(pcm, rate):
@@ -42,7 +47,7 @@ class SongProbe:
         if norm < .02:
             return False
         ref = self.ref[center-radius:center+size+radius]
-        scores = np.abs(signal.correlate(ref, sample, 'valid', 'fft'))
+        scores = np.abs(correlate(ref, sample))
         peak = int(scores.argmax())
         # A coincidental peak nearby is not support. The strongest response
         # must be within four milliseconds of the already known position.
@@ -64,7 +69,7 @@ class SongProbe:
             right = min(right, center+round(.23*RATE)+1)
         if right <= left:
             return None
-        scores = np.abs(signal.correlate(self.ref[left:right+size-1], sample, 'valid', 'fft')) / norm
+        scores = np.abs(correlate(self.ref[left:right+size-1], sample)) / norm
         at = int(scores.argmax())
         score = float(scores[at])
         if score < (.128 if origin is not None else .157):

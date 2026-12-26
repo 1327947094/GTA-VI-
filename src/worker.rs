@@ -93,8 +93,6 @@ fn spawn_worker(cfg: &WorkerConfig, events: Sender<AppEvent>) -> Result<RunningW
     #[cfg(target_os = "macos")]
     {
         command.env("PYTHONDONTWRITEBYTECODE", "1");
-        // numba 的 @njit(cache=True) 默认想把缓存写进只读的 .app 包；统一指到可写数据目录。
-        command.env("NUMBA_CACHE_DIR", cfg.app_dir.join("cache").join("numba"));
         if let Some(runtime_dir) = cfg.python.parent().and_then(|bin| bin.parent()) {
             let app_dir = runtime_dir.join("app");
             if app_dir.is_dir() {

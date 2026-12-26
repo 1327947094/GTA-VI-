@@ -2,7 +2,7 @@
 import math
 import numpy as np
 
-from .vendor import stft
+from .rust_dsp import magnitude
 
 
 MEDIA_CHANNELS = frozenset(('radio', 'podcast', 'music'))
@@ -86,7 +86,7 @@ def matched_stereo_difference(window, cfg, count, hits):
             columns = 0, 1
         else:
             return None
-        return np.stack([abs(stft.stft(pcm[:, c], 512, _HOP, _WINDOW).T[:, :256])**2
+        return np.stack([magnitude(pcm[:, c], _WINDOW, _HOP).T[:, :256]**2
                          for c in columns], axis=-1)
 
     power = window.once(('media-stereo-spectrum', cfg.rate, count), spectra)

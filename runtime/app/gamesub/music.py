@@ -46,6 +46,10 @@ class MusicTracker(Tracker):
     # A confirmed dispatch can mask music. It never confirms the song itself.
     POLICE_GRACE = 12.0
     MASKED_LIMIT = 22.0
+    # A stable song that abruptly loses support outside a dispatch should
+    # stop displaying quickly. Keep the search anchor for recovery.
+    DROPOUT_GRACE = 1.5
+    DISPATCH_LOOKBACK = 4.0
     # If a same-song candidate is already pending at the support boundary,
     # give it one extra window to finish the normal confirmation instead of
     # flashing the old lyrics off and straight back on.
@@ -62,6 +66,10 @@ class MusicTracker(Tracker):
         # applied in _lock() and update().
         super().__init__(replace(cfg, coast=12., track_memory=5.))
         self.last_confirmed_at = None
+        self.stable_hits = 0
+        self.music_mode = False
+        self.recovered_at = None
+        self.quiet_gap = False
         self.police_at = None
         self.silence_since = None
         self.after_silence = False
@@ -71,6 +79,15 @@ class MusicTracker(Tracker):
         self._reanchor_checked_at = None
 
     def _lock(self, match, pos, now):
+        if self.line.audio_id != match.audio_id:
+            self.recovered_at = None
+        elif self.last_confirmed_at is not None and now-self.last_confirmed_at >= 2.:
+            self.recovered_at = now
+        self.quiet_gap = False
+        consecutive = (self.line.audio_id == match.audio_id
+                       and self.last_confirmed_at is not None
+                       and 0 < now-self.last_confirmed_at <= self.DROPOUT_GRACE)
+        self.stable_hits = min(3, self.stable_hits+1) if consecutive else 1
         super()._lock(match, pos, now)
         self.last_confirmed_at = now
         self.stop_since = None
@@ -117,6 +134,8 @@ class MusicTracker(Tracker):
 
     def update(self, evidence, now, silent=False, continuity=None):
         if continuity is not None:
+            if self.music_mode and silent and self.line.state == 'LOCKED':
+                self.quiet_gap = True
             return self._update_continuous(evidence, now, continuity)
         return self._update_legacy(evidence, now, silent)
 
@@ -175,6 +194,17 @@ class MusicTracker(Tracker):
         if holding and playing:
             elapsed = now-self.last_confirmed_at
             grace = self.SUPPORT_GRACE
+            if (self.stable_hits >= 3 and (self.police_at is None
+                    or self.last_confirmed_at-self.police_at > self.DISPATCH_LOOKBACK)):
+                grace = self.DROPOUT_GRACE
+            # Without a police worker, rely on a brief dip or recent recovery
+            # of this same song. A clean cutoff still uses the short deadline.
+            if self.music_mode:
+                if self.quiet_gap:
+                    grace = max(grace, self.SILENCE_GRACE)
+                if (self.recovered_at is not None
+                        and 0 <= self.last_confirmed_at-self.recovered_at <= self.SUPPORT_GRACE):
+                    grace = self.MASKED_LIMIT
             if self.police_at is not None and self.last_confirmed_at < self.police_at <= now:
                 grace = min(self.MASKED_LIMIT, self.police_at-self.last_confirmed_at+self.POLICE_GRACE)
             if elapsed >= grace:

@@ -167,14 +167,17 @@ def target_candidates(query, index, minimum_votes, offset_limit):
 def analyzer_loops():
     lib=_load_library()
     if lib is None:
+        from .rust_dsp import spectral_library
+        lib = spectral_library()
+    if lib is None:
         from .police_landmark_fast import forward,backward,pair
         return forward,backward,pair
     def prune(s,threshold,gaussian,decay,max_peaks,peaks):
-        s=np.ascontiguousarray(s,dtype=np.float64)
-        t=np.ascontiguousarray(threshold,dtype=np.float64)
-        g=np.ascontiguousarray(gaussian,dtype=np.float64)
+        s=np.require(s,dtype=np.float64,requirements=['C','A'])
+        t=np.require(threshold,dtype=np.float64,requirements=['C','A','W'])
+        g=np.require(gaussian,dtype=np.float64,requirements=['C','A'])
         reverse=peaks is not None
-        peaks=np.ascontiguousarray(peaks,dtype=np.float64) if reverse else np.zeros_like(s)
+        peaks=np.require(peaks,dtype=np.float64,requirements=['C','A','W']) if reverse else np.zeros_like(s)
         if s.ndim!=2 or t.shape!=(s.shape[0],) or g.shape!=(2*s.shape[0]+1,) or peaks.shape!=s.shape:
             raise NativeCompatError('Invalid spectral array dimensions')
         if s.size and lib.gs_peak_prune(*s.shape,s.ctypes.data,t.ctypes.data,g.ctypes.data,
@@ -182,7 +185,7 @@ def analyzer_loops():
             raise NativeCompatError('Native spectral pruning failed')
         return peaks
     def pair(points,mindt,targetdt,targetdf,fanout):
-        a=np.ascontiguousarray(points,dtype=np.int64).reshape((-1,2))
+        a=np.require(points,dtype=np.int64,requirements=['C','A']).reshape((-1,2))
         out=np.empty((len(a)*int(fanout),4),dtype=np.int64)
         n=lib.gs_peak_pair(a.ctypes.data,len(a),int(mindt),int(targetdt),int(targetdf),int(fanout),
                            out.ctypes.data,len(out))
@@ -201,10 +204,8 @@ def time_median21(spectrum):
             filtered = rust_dsp.median21(spectrum)
             if filtered is not None:
                 return filtered
-            from .police_landmark_fast import rolling_median21
-            return rolling_median21(np.ascontiguousarray(spectrum))
-        from scipy.ndimage import median_filter
-        return median_filter(spectrum, size=(1, 21), mode='nearest')
+        from .portable_dsp import neighborhood
+        return np.median(neighborhood(spectrum, 21, 1, 'edge'), axis=-1).astype(spectrum.dtype)
     s = np.ascontiguousarray(spectrum)
     out = np.empty_like(s)
     rows, cols = s.shape

@@ -286,7 +286,36 @@ fn push_region_inputs(ed: &Editor, k: RegionKey, tg: &ToolbarGeom, out: &mut Vec
     }
 }
 
+use crate::config::RecognitionPreset;
+
+fn preset_buttons(ed: &Editor, bar: &BarGeom) -> [(RecognitionPreset, &'static str, R); 2] {
+    let s = ed.scale;
+    let x = bar.rect.x + 120. * s;
+    let width = ((bar.categories_label.x - x - 12. * s) / 2.).clamp(0., 78. * s);
+    let button = |i: f32| {
+        R::new(
+            x + i * (width + 4. * s),
+            bar.rect.y + 16. * s,
+            width,
+            32. * s,
+        )
+    };
+    [
+        (RecognitionPreset::Music, "editor.preset.music", button(0.)),
+        (RecognitionPreset::Game, "editor.preset.game", button(1.)),
+    ]
+}
+
 fn push_bar_inputs(ed: &Editor, b: &BarGeom, out: &mut Vec<Hit>) {
+    if !ed.folded && !ed.categories_locked {
+        for (preset, id, r) in preset_buttons(ed, b) {
+            out.push(
+                Hit::new(id.into(), r, Act::Bottom(BotCtl::Preset(preset)), "segment")
+                    .label(preset.label())
+                    .on(ed.draft.recognition_preset() == Some(preset)),
+            );
+        }
+    }
     out.push(
         Hit::new(
             "editor.fold".into(),

@@ -1140,7 +1140,7 @@ fn draw_bottom_bar(cv: &Canvas, ed: &Editor) -> Result<(), String> {
             Align::Left,
         );
     } else {
-        let _ = cv.text_in("拖动时自动隐藏", R::new(sub_x, r.y + 22.0 * s, sub_w, 20.0 * s), 11.5 * s, false, col(TEXT3, 1.0), Align::Left);
+        draw_presets(cv, ed, &bg);
     }
 
     // 识别类别: four multi-select toggles (radio / music / npc / police) in

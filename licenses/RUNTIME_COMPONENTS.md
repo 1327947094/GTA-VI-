@@ -22,15 +22,12 @@
 | numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | `numpy-2.5.5.dist-info/licenses/LICENSE.txt` 及同目录 16 个随附第三方许可文件 |
 | psutil | 7.2.2 | BSD-3-Clause | `psutil-7.2.2.dist-info/LICENSE` |
 | pycparser | 3.12 | BSD-3-Clause | `pycparser-3.12.dist-info/licenses/LICENSE` |
-| scipy | 1.18.1 | BSD-3-Clause（License 字段为 BSD 正文） | `scipy-1.18.1.dist-info/LICENSE.txt`；另保留 `scipy/fft/_duccfft/LICENSE.md`、`scipy/integrate/LICENSE_DOP`、`scipy/spatial/qhull_src/COPYING_QHULL.txt`、`scipy/_lib/_uarray/LICENSE` |
 | sounddevice | 0.5.6 | MIT | `sounddevice-0.5.6.dist-info/licenses/LICENSE`；`_sounddevice_data/portaudio-binaries/README.md`（随包 PortAudio 二进制说明） |
 | soundfile | 0.14.0 | BSD-3-Clause（"BSD 3-Clause License"） | `soundfile-0.14.0.dist-info/LICENSE`；`licensing/license_notes.md`；`_soundfile_data/COPYING`（LGPL-2.1 正文） |
 | srt | 3.5.3 | MIT | `srt-3.5.3.dist-info/LICENSE`（由 sdist 的 `LICENSE` 解出）；`srt-3.5.3.dist-info/METADATA` 来自 sdist 的 `PKG-INFO` |
 | typing-extensions | 4.16.0 | PSF-2.0 | `typing_extensions-4.16.0.dist-info/licenses/LICENSE` |
 | webvtt-py | 0.8.0 | MIT | `webvtt_py-0.8.0.dist-info/licenses/LICENSE` |
 | pyaudiowpatch | 0.2.12.9 | Apache-2.0 | `pyaudiowpatch-0.2.12.9.dist-info/licenses/LICENSE.txt` |
-| numba | 0.68.1 | BSD-2-Clause（License: BSD） | `numba-0.68.1.dist-info/licenses/LICENSE`、`numba-0.68.1.dist-info/licenses/LICENSES.third-party` |
-| llvmlite | 0.50.0 | BSD-2-Clause AND Apache-2.0 WITH LLVM-exception | `llvmlite-0.50.0.dist-info/licenses/LICENSE`、`llvmlite-0.50.0.dist-info/licenses/LICENSE.thirdparty` |
 
 ### 说明
 
@@ -43,7 +40,6 @@
   soundfile 自带的 `licensing/license_notes.md` 列出了 libsndfile 中各编解码库
   的许可（libFLAC/libogg/libopus/libvorbis 为 BSD-3-Clause，libmp3lame 为
   LGPL-2+，libmpg123 为 LGPL-2.1），`_soundfile_data/COPYING` 为 LGPL-2.1 正文。
-- `numba`、`llvmlite` 的随附第三方许可文件已按 wheel 原样保留。
 - 上游 `Veyra-LocalizationPlus`（GPL-3.0）的许可证在
   `licenses/Veyra-LocalizationPlus-GPL-3.0.txt`，第三方声明在
   `licenses/THIRD_PARTY_NOTICES.md`。`runtime/app/gamesub` 是

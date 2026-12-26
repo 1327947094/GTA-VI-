@@ -646,6 +646,9 @@ mod tests {
     #[test]
     fn prepare_selected_supports_police_and_all_four() {
         let (temp, source, output) = write_sample_for_selected("selected-police");
+        let music = prepare_selected(&source, &output, &[RegionKey::Talk, RegionKey::Music]).unwrap();
+        assert_eq!(music.enabled, vec!["radio", "music"]);
+        assert_eq!(music.excluded, vec!["npc", "police_unified"]);
         let info = prepare_selected(&source, &output, &[RegionKey::Police]).unwrap();
         assert_eq!(info.enabled, vec!["police_unified"]);
         assert_eq!(info.excluded, vec!["radio", "npc", "music"]);

@@ -11,6 +11,15 @@ VeyraSub 是一个本机字幕工具（Windows 10 / 11 x64 与 macOS 14.4+ Apple
 
 0.5.0 把警察警频从 `talk` 中独立为第四个区域 `police`，新增同步的四类“识别类别”开关与每区“延迟消失”，并改进了音乐保持与电台换句时机。0.6.0 在此基础上补齐托盘隐藏、应用图标、资源默认路径、电台长前奏首句与切台歌词残留，并让歌词滚动更顺滑。0.6.1 新增“显示歌词条数”（默认 3、可选 1–7），音乐歌词改为整列上滚、超宽折行（取代 0.4.0–0.6.0 的水平跑马灯），区域高度不够时按条数和几何自适应缩小字号与间距（下限 34%），并修正了播放器中拖动进度跨句后仍显示旧句的问题。具体见[从 0.6.0 到 0.6.1](#从-060-到-061)。
 
+## 切换识别模式
+
+停止字幕，打开「设置」，在底栏选择模式，保存后重新启动字幕。模式会随识别类别一起保存。
+
+- **音乐模式**只加载电台和音乐。电台搜索时每 250 毫秒尝试一次，交替使用短片段和完整窗口。音乐遇到短暂静音时保留时间轴，恢复匹配后会对后续干扰留出更长的容忍时间。
+- **游戏模式**默认启用电台、音乐、NPC 和警察。后台优先提交警察和 NPC 的识别任务。音乐被遮盖时继续尝试恢复匹配，处理跟不上时减少额外的长窗口查询。
+
+仍可单独勾选类别。与上述组合一致时自动使用对应模式，其他组合沿用原有调度。搜索间隔不等于字幕出现延迟，后者还取决于音频质量、匹配所需的片段长度和设备负载。
+
 ## macOS 版（Apple Silicon，macOS 14.4+）
 
 本仓库从 0.6.1 起包含 macOS 原生版实现与打包脚本：同一套 Rust 核心与桌面界面，用 AppKit + CoreGraphics/CoreText 自绘主窗口、设置编辑器与置顶字幕窗，音频采集走 Core Audio Process Tap。**macOS 版目前只在 Windows 主机上做过交叉编译检查（`cargo check --target aarch64-apple-darwin`）与打包脚本的离线单测，尚未在真实 Mac 上构建、运行或验证**；下面的界面/热键/权限描述是设计预期，真机验证状态与首轮验证步骤见 [docs/BUILD_MACOS.md](docs/BUILD_MACOS.md) 第八、九节（[docs/verification.md](docs/verification.md) 是 Windows 版的验证记录）。
@@ -20,7 +29,7 @@ VeyraSub 是一个本机字幕工具（Windows 10 / 11 x64 与 macOS 14.4+ Apple
 - **系统音频权限**：首次启动字幕时系统会询问是否允许 VeyraSub 录制系统音频（Core Audio Process Tap）。允许后采集的是你在主窗口选择的输出设备正在播放的声音，**不需要麦克风**、不录音到磁盘、不联网。若误点拒绝，可到「系统设置 → 隐私与安全性 → 音频录制」重新开启。
 - **数据与资源位置**：应用数据在 `~/Library/Application Support/VeyraSub/`（`config.json`、`ui-state.json`、`logs/`、`runtime/`、`data/`）；可用环境变量 `VEYRASUB_APP_DIR` 覆盖数据目录。识别资源与 Windows 版一样**不随包分发**：在「识别资源」卡选择已有的 `GameSub` 资源目录（含 `.distribution/resources.json`），或导入一份到 `~/Library/Application Support/VeyraSub/data/GameSub`。四类「识别类别」、四区「延迟消失」、歌词条数等配置规则与 Windows 版一致。
 - **窗口与热键**：主窗口、四区字幕与全屏透明设置编辑器对应 Windows 版；全局热键使用 Control+Option：`⌃⌥O` 打开设置编辑器、`⌃⌥H` 显示 / 隐藏字幕、`⌃⌥Q` 优雅退出。菜单栏状态项（托盘）提供显示主窗口、切换字幕与退出；`⌘Q` 同样先优雅停止核心再退出。桌面版主窗口与设置编辑器不会弹出终端，也不打开浏览器。
-- **自带运行时**：`VeyraSub.app/Contents/Resources/runtime/` 内置 arm64 CPython 3.12.16 与识别依赖（numpy / scipy / numba / llvmlite / sounddevice / soundfile 等），不含 `pyaudiowpatch`；最终用户无需安装 Python 或联网。
+- **自带运行时**：`VeyraSub.app/Contents/Resources/runtime/` 内置 arm64 CPython 3.12.16 与识别依赖（numpy / sounddevice / soundfile 等），不含 `pyaudiowpatch`；最终用户无需安装 Python 或联网。
 
 ```bash
 # 在 Apple Silicon Mac 上（Xcode Command Line Tools + Rust ≥ 1.85 + aarch64-apple-darwin 目标）

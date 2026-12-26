@@ -48,7 +48,7 @@ runtime/
   bin/python3 -> python3.12           CPython 3.12.16（python-build-standalone 20261215，aarch64-apple-darwin）
   bin/python3.12
   bin/pip3 ...                        运行时自带 pip（用户不需要用它）
-  lib/python3.12/site-packages/       12 个依赖 + _veyrasub_gamesub.pth（内容 ../../../app）
+  lib/python3.12/site-packages/       9 个依赖 + _veyrasub_gamesub.pth（内容 ../../../app）
   lib/...                             python-build-standalone 自带标准库与 Tcl/Tk、dylib 等
   include/  share/
   libs -> lib/python3.12/site-packages   兼容符号链接（见「worker 隔离发现」）
@@ -116,7 +116,6 @@ wheel 下载地址由 PyPI JSON 接口按固定文件名与 SHA-256 匹配确认
 | 依赖（PyPI 名） | 版本 | macOS arm64 / CPython 3.12 轮子 |
 | --- | --- | --- |
 | numpy | 2.5.5 | `numpy-2.5.5-cp312-cp312-macosx_14_0_arm64.whl` |
-| scipy | 1.18.1 | `scipy-1.18.1-cp312-cp312-macosx_14_0_arm64.whl` |
 | sounddevice | 0.5.6 | `sounddevice-0.5.6-py3-none-macosx_10_6_x86_64.macosx_10_6_universal2.whl`（内含 arm64 `libportaudio.dylib`） |
 | soundfile | 0.14.0 | `soundfile-0.14.0-py2.py3-none-macosx_11_0_arm64.whl`（内含 arm64 `libsndfile_arm64.dylib`） |
 | srt | 3.5.3 | 无 wheel：`srt-3.5.3.tar.gz`（仅拷贝 `srt.py` + 元数据/许可证） |
@@ -125,11 +124,9 @@ wheel 下载地址由 PyPI JSON 接口按固定文件名与 SHA-256 匹配确认
 | cffi | 2.1.1 | `cffi-2.1.1-cp312-cp312-macosx_11_0_arm64.whl` |
 | pycparser | 3.12 | `pycparser-3.12-py3-none-any.whl` |
 | typing-extensions | 4.16.0 | `typing_extensions-4.16.0-py3-none-any.whl` |
-| numba | 0.68.1 | `numba-0.68.1-cp312-cp312-macosx_12_0_arm64.whl` |
-| llvmlite | 0.50.0 | `llvmlite-0.50.0-cp312-cp312-macosx_12_0_arm64.whl` |
 
 - **不含 `pyaudiowpatch`**（仅 Windows 的 WASAPI 回环）；macOS 的 gamesub worker 默认路径不导入它。
-- 版本与 Windows 运行时（`scripts/setup_runtime.py` 的 `WHEELS`）保持一致；numba 0.68.1 的元数据要求 `llvmlite>=0.50.0dev0,<0.51`、`numpy<2.6,>=1.22`，与上表相容。numpy / scipy 使用 `macosx_14_0_arm64` 轮子，对应最低系统 macOS 14（发布目标 14.4+）。
+- 版本与 Windows 运行时（`scripts/setup_runtime.py` 的 `WHEELS`）保持一致。numpy 使用 `macosx_14_0_arm64` 轮子，对应最低系统 macOS 14（发布目标 14.4+）。
 - 完整文件名、大小、SHA-256 以 `scripts/macos/common.py` 的 `WHEEL_PINS` / `SRT_SDIST` 为准，`--list` 会全部打印。
 
 ### 安装步骤（脚本做了什么）
@@ -140,8 +137,8 @@ wheel 下载地址由 PyPI JSON 接口按固定文件名与 SHA-256 匹配确认
 4. 删除 `site-packages/bin/` 里的 pip 启动脚本；删除 `site-packages/` 内 pip 自带的 distlib Windows 启动器（`pip/_vendor/distlib/*.exe`，以及任何 `.pyd/.msi/._pth/.bat/.ps1`——它们仅在 Windows 有用，且发布审计会拒绝；sounddevice 轮子自带的 PortAudio `.dll` 保留）；写入 `site-packages/_veyrasub_gamesub.pth`（内容 `../../../app`）；创建相对符号链接 `libs -> lib/python3.12/site-packages`。内置 pip 仍可用于开发排查。
 5. 复制 `gamesub/` 到 `app/gamesub/`（排除 `__pycache__`、`*.pyc` 等）。
 6. 自检（清掉 `PYTHON*` 环境变量、`-I -B` 隔离模式、在空临时目录运行）：
-   `bin/python3 -I -B -c "..."` 导入 `cffi, numpy, scipy, numba, llvmlite, sounddevice, soundfile, srt, webvtt, psutil, pycparser, typing_extensions, gamesub, gamesub.veyra_worker`，校验 Python 为 3.12.16 / arm64、12 个发行版元数据版本与固定表一致、`gamesub.__file__` 位于 `<runtime>/app/` 下；并运行 `bin/python3 -I -B -m gamesub --help`，输出须包含 `veyra-worker`。
-7. 写 `runtime-ready.json`（平台 `macos-arm64`、Python 归档版本与 SHA-256、12 个发行版版本与固定内容、worker 来源与目录哈希、运行时文件总数与总字节数）；此时才把 staging 目录原子替换到目标路径。
+   `bin/python3 -I -B -c "..."` 导入 `cffi, numpy, sounddevice, soundfile, srt, webvtt, psutil, pycparser, typing_extensions, gamesub, gamesub.veyra_worker`，校验 Python 为 3.12.16 / arm64、9 个发行版元数据版本与固定表一致、`gamesub.__file__` 位于 `<runtime>/app/` 下；并运行 `bin/python3 -I -B -m gamesub --help`，输出须包含 `veyra-worker`。
+7. 写 `runtime-ready.json`（平台 `macos-arm64`、Python 归档版本与 SHA-256、9 个发行版版本与固定内容、worker 来源与目录哈希、运行时文件总数与总字节数）；此时才把 staging 目录原子替换到目标路径。
 
 > 为什么需要 `.pth` 与 `libs` 符号链接：Rust 侧以 `<python> -m gamesub --resources <清单> --language zh-Hans veyra-worker` 启动 worker，没有设置 `PYTHONPATH`。`.pth` 让内置 Python 的 `site-packages` 自动把 `runtime/app` 加入 `sys.path`，于是未修改的启动命令即可找到 `gamesub`。另外 gamesub 的「police 隔离发现」子进程用 `-I -S` 启动、不读 `site-packages`，靠 `--app` 与 `_dependency_roots()` 的候选目录找依赖；`_dependency_roots()` 在非 Windows 上已追加 `sysconfig` 的 `purelib/platlib`（见 `docs/MACOS_WORKER_NOTES.md`），`runtime/libs` 符号链接是第二道保险。两处都是路径接线，不修改 worker 逻辑。
 
@@ -149,13 +146,13 @@ wheel 下载地址由 PyPI JSON 接口按固定文件名与 SHA-256 匹配确认
 
 ```bash
 R="$PWD/runtime-macos"
-"$R/bin/python3" -I -B -c "import sys, platform, numpy, scipy, numba, llvmlite, sounddevice, soundfile, srt, webvtt, psutil, cffi; print(sys.version); print(platform.machine(), numpy.__version__, scipy.__version__, numba.__version__, llvmlite.__version__)"
+"$R/bin/python3" -I -B -c "import sys, platform, numpy, sounddevice, soundfile, srt, webvtt, psutil, cffi; print(sys.version); print(platform.machine(), numpy.__version__)"
 "$R/bin/python3" -I -B -c "import gamesub, gamesub.veyra_worker; print(gamesub.__file__)"
 "$R/bin/python3" -I -B -m gamesub --help | head -n 20
 ls -l "$R/libs" "$R/bin/python3"
 ```
 
-预期输出：Python 3.12.16、`arm64`、numpy 2.5.5、scipy 1.18.1、numba 0.68.1、llvmlite 0.50.0；`gamesub` 位于 `.../runtime-macos/app/gamesub/__init__.py`；`gamesub.__main__` 可正常加载。如某个导入因遗留的 Windows 分支失败，请把完整报错交给维护者修 worker（不要在打包脚本里绕过）。
+预期输出：Python 3.12.16、`arm64`、numpy 2.5.5；`gamesub` 位于 `.../runtime-macos/app/gamesub/__init__.py`；`gamesub.__main__` 可正常加载。如某个导入因遗留的 Windows 分支失败，请把完整报错交给维护者修 worker（不要在打包脚本里绕过）。
 
 ---
 
@@ -288,7 +285,7 @@ codesign --verify --deep --strict --verbose=2 VeyraSub.app
 - `runtime/` 顶层只允许 `bin`、`lib`、`include`、`share`、`app`、`libs`、`runtime-ready.json`；`app/` 下只允许 `gamesub`；`libs` 只能是符号链接，不允许是目录树；
 - 运行时内（`site-packages/` 之外）不得出现 `.exe/.dll/.pyd/.msi/.cat/._pth/.bat/.ps1`；`site-packages/` 内只额外禁止 `.pyd` 等（保留 sounddevice universal2 轮子自带的 Windows DLL 文本）；因此 Windows `runtime/` 的 `python.exe`、`DLLs/`、`Lib/`、`tcl/` 等一律被拒；
 - 符号链接目标必须是相对路径、不得以 `/` 开头或含 `..`；`runtime/bin/python3` 若为链接必须指向 `python3.12`；`runtime/libs`（若存在）必须指向 `lib/python3.12/site-packages`；
-- `runtime-ready.json`：`platform == "macos-arm64"`、`python.version == "3.12.16"`、`python.sha256` 等于固定归档哈希、`wheels` 与脚本中 12 个依赖版本表完全一致。
+- `runtime-ready.json`：`platform == "macos-arm64"`、`python.version == "3.12.16"`、`python.sha256` 等于固定归档哈希、`wheels` 与脚本中 9 个依赖版本表完全一致。
 
 **5) 架构与 Mach-O**
 
@@ -342,7 +339,6 @@ codesign --verify --deep --strict --verbose=2 VeyraSub.app
   data/                  识别资源（用户自备/导入），例如 data/GameSub/... 与资源清单
   runtime/manifests/     按 enabled_kinds 生成的清单（veyrasub-resources.json）
   runtime/instance.json  CLI/设置服务的运行状态（如启用）
-  cache/numba/           （若 Rust 侧设置了 NUMBA_CACHE_DIR）numba JIT 缓存
 ```
 
 **识别资源需用户自备**：本发布包**不含**任何识别资源（`data/GameSub` 及其资源数据/清单），这与 Windows 版本规则一致。请把已有的识别资源目录放到 `~/Library/Application Support/VeyraSub/data/`，或在界面里选择/导入已有资源目录。`VeyraSub.app` 自身的 `Contents/Resources` 是只读安装根，不用于放资源。
@@ -382,7 +378,7 @@ python3 scripts/verify_macos_release.py --app dist/VeyraSub.app
 
 建议的首轮真机验证顺序：
 
-1. `python3 scripts/setup_runtime_macos.py --dest runtime-macos`：确认下载哈希、12 个依赖安装、worker 导入自检通过，`runtime-ready.json` 生成。
+1. `python3 scripts/setup_runtime_macos.py --dest runtime-macos`：确认下载哈希、9 个依赖安装、worker 导入自检通过，`runtime-ready.json` 生成。
 2. `bash scripts/build_macos.sh --version 0.6.1`：确认 cargo 构建、`.app` 组装、逐个 Mach-O 签名与 `codesign --verify --deep --strict` 通过，zip 与校验和生成。
 3. `verify_macos_release.py` 两条命令与 `shasum -a 256 -c` 通过。
 4. `veyrasub-core --version`、`veyrasub --version`、`--list-devices` 输出正常。
@@ -409,7 +405,7 @@ python3 tests/macos_packaging_test.py -v        # 或在 Windows: python tests\m
 - **仅 Apple Silicon、macOS 14.4+**：所有二进制均为 arm64；不支持 Intel Mac、不提供 Universal 包。
 - **系统音频权限以实测为准**：Core Audio Process Tap 需要在真机首次运行时授权（`NSAudioCaptureUsageDescription` 已提供）；被拒绝时需到系统设置重新授权；具体提示时机与设置项名称随 macOS 小版本略有差异。
 - **没有 Windows WASAPI 回环**：macOS 不安装 `pyaudiowpatch`；gamesub 的非 Windows 平台无回环驱动（需虚拟声卡等录音端点），是否支持取决于系统音频实现与用户选择的输入设备。
-- **没有随包原生加速库**：`gamesub` 在 macOS 无 `libgamesub_compat.dylib` 等预编译 arm64 库时自动回退到 numba/Python 实现（`native_compat.py`、`numba` 首次 JIT 需要几秒；建议 Rust 侧将 `NUMBA_CACHE_DIR` 指向可写数据目录的 `cache/numba`，缓存后启动更快）。`GAMESUB_GROUPED_COMPAT` 在非 Windows 上默认关闭 `stream_native` 加速。若需要基于引用指纹（`references` 型）的 police 资源并触发 Opus 解码，会尝试系统 `libopus`（Homebrew `/opt/homebrew/lib/libopus.dylib` 等）；不属于随包依赖，缺失时的行为以 worker 报错为准（当前常用资源包不走这条路径）。
+- **原生加速与回退**。随包的 `libveyra_dsp.dylib` 负责核心计算，缺少接口时使用 NumPy 和 Python 回退实现。`GAMESUB_GROUPED_COMPAT` 在非 Windows 上默认关闭 `stream_native` 加速。若需要基于引用指纹（`references` 型）的 police 资源并触发 Opus 解码，会尝试系统 `libopus`（Homebrew `/opt/homebrew/lib/libopus.dylib` 等）；不属于随包依赖，缺失时的行为以 worker 报错为准（当前常用资源包不走这条路径）。
 - **图标**：`assets/icons/` 最高 512px PNG，1x/2x 的其余槽位原样使用，`icon_512x512@2x.png`（1024 槽）由 `sips` 从 `app-512.png` 放大生成，可能略软；没有 `sips/iconutil` 时跳过并使用系统默认图标。`AppIcon.icns` 是组装时生成的中间产物，不提交入库。
 - **`--python` / 默认路径提示文字**：核心 CLI 帮助里仍写着 Windows 默认 `runtime/python.exe`；macOS 上实际默认是安装根的 `Contents/Resources/runtime/bin/python3`（见 `src/mac/sys.rs`、`src/main.rs`），必要时用 `--python` 显式指定。
 - **打包只能在 macOS 上生成 zip**：`ditto`、`codesign`、`sips/iconutil` 均为 macOS 工具；Windows/Linux 上可做审计/校验但不能产出最终 zip。

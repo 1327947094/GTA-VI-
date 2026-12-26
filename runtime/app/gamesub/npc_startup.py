@@ -3,8 +3,7 @@ from .config import NPC_STARTUP_INTERVAL
 from .live import Display
 from .fingerprint import HOP
 import numpy as np
-from scipy.ndimage import maximum_filter
-from scipy.signal import stft, istft
+from .portable_dsp import stft, istft, neighborhood
 
 
 def media_hint(lib, match):
@@ -33,9 +32,9 @@ def suppress_media(pcm, end, rate, hint):
         mask[band[valid], col[valid]] = True
     if not mask.any():
         return None
-    spectrum = stft(pcm, nperseg=512, noverlap=HOP)[2]
-    spectrum[maximum_filter(mask, size=(3,3))] *= .14
-    return istft(spectrum, nperseg=512, noverlap=HOP)[1][:len(pcm)]
+    spectrum = stft(pcm, HOP)
+    spectrum[neighborhood(neighborhood(mask, 3, 0).any(-1), 3, 1).any(-1)] *= .14
+    return istft(spectrum, HOP)[:len(pcm)]
 
 
 class StartupProvider:

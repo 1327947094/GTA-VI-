@@ -426,6 +426,29 @@ impl<'de> Deserialize<'de> for RegionsConfig {
     }
 }
 
+/// Presets are derived from the saved categories so custom selections remain valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecognitionPreset {
+    Music,
+    Game,
+}
+
+impl RecognitionPreset {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Music => "音乐模式",
+            Self::Game => "游戏模式",
+        }
+    }
+
+    pub fn kinds(self) -> &'static [&'static str] {
+        match self {
+            Self::Music => &["radio", "music"],
+            Self::Game => &DEFAULT_ENABLED_KINDS,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Config {
     /// Overall card/text opacity from 0.20 to 1.0 (0.3.0 editor contract).
@@ -629,6 +652,12 @@ impl Config {
             .filter(|key| selected[key.index()])
             .map(|key| key.kind_key().to_string())
             .collect();
+    }
+
+    pub fn recognition_preset(&self) -> Option<RecognitionPreset> {
+        [RecognitionPreset::Music, RecognitionPreset::Game]
+            .into_iter()
+            .find(|p| self.enabled_kinds == p.kinds())
     }
 
     pub fn is_region_enabled(&self, key: RegionKey) -> bool {

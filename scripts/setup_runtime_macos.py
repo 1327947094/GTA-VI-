@@ -33,8 +33,8 @@ Why these details matter
   lib/python3.12/site-packages`` keeps that child working without patching the
   worker.
 * macOS dependencies are the Windows set **minus pyaudiowpatch** (WASAPI
-  loopback is Windows-only): numpy, scipy, sounddevice, soundfile, srt,
-  webvtt-py, psutil, cffi, pycparser, typing-extensions, numba, llvmlite.
+  loopback is Windows-only): numpy, sounddevice, soundfile, srt,
+  webvtt-py, psutil, cffi, pycparser, typing-extensions.
   Versions match ``scripts/setup_runtime.py`` WHEELS.  ``srt`` 3.5.3 has no
   wheel on PyPI; as on Windows its pure-Python ``srt.py`` is copied out of the
   pinned sdist together with PKG-INFO/LICENSE as ``srt-3.5.3.dist-info``.
@@ -582,7 +582,7 @@ try:
 except Exception:
     pass
 
-import cffi, numpy, scipy, numba, llvmlite, sounddevice, soundfile, srt, webvtt, psutil, pycparser, typing_extensions
+import cffi, numpy, sounddevice, soundfile, srt, webvtt, psutil, pycparser, typing_extensions
 import gamesub
 import gamesub.veyra_worker
 
@@ -604,7 +604,7 @@ if platform.machine() != "arm64":
     raise SystemExit("wrong architecture: " + platform.machine())
 print("Python", sys.version.split()[0], platform.machine())
 print("gamesub:", gamesub.__file__)
-print("numpy", numpy.__version__, "scipy", scipy.__version__, "numba", numba.__version__, "llvmlite", llvmlite.__version__)
+print("numpy", numpy.__version__)
 print("sounddevice", sounddevice.__version__, "soundfile", soundfile.__version__, "libsndfile", soundfile.__libsndfile_version__)
 print("psutil", psutil.__version__, "cffi", cffi.__version__, "srt", md.version("srt"))
 '''
@@ -765,7 +765,7 @@ def stage(*, dest=None, force: bool = False, cache_dir=None, python_archive=None
                 "size": common.PYTHON_ARCHIVE_SIZE,
                 "source": "python-build-standalone install_only (aarch64-apple-darwin)",
             },
-            # all 12 distributions, in DEPENDENCIES order (incl. srt from sdist)
+            # all distributions, in DEPENDENCIES order (incl. srt from sdist)
             "wheels": common.dependency_versions(),
             "wheel_files": {
                 name: {"version": pin[0], "filename": pin[1], "size": pin[2], "sha256": pin[3]}

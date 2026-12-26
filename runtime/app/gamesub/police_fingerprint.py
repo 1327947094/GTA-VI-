@@ -12,7 +12,7 @@ from math import gcd
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import firwin, resample_poly
+from .rust_dsp import resample_poly
 
 
 def load_asset_reader(asset_directory):
@@ -36,7 +36,11 @@ def _resampling_filter(up, down):
     # scipy.signal.resample_poly's default Kaiser filter, at the same dtype
     # as radio mono(). Avoid redesigning identical taps a million times.
     maximum = max(up, down)
-    return firwin(20*maximum+1, 1./maximum, window=('kaiser', 5.)).astype(np.float32)
+    if maximum == 1:
+        return np.ones(1, np.float32)
+    t = np.arange(-10*maximum, 10*maximum+1, dtype=np.float64)
+    h = np.sinc(t/maximum) * np.kaiser(len(t), 5.)
+    return (h / h.sum()).astype(np.float32)
 
 
 def preparation_mono(pcm, source_rate, target_rate):
@@ -96,13 +100,11 @@ def _spread_basis(size, width):
 def fast_analyzer(density):
     """Optional preparation acceleration. Tests require identical stock hashes.
 
-    FFT, logarithmic spectrogram, resampling and hash packing use the existing
-    implementation. Only its Python peak-pruning/pairing loops are compiled.
+    The native path computes the spectrum, onset emphasis and landmark pairs.
     The saved library uses the unmodified runtime fingerprint signature.
     """
     from .vendor.landmark import Analyzer, locmax
-    from .vendor import stft
-    from scipy.signal import lfilter
+    from .rust_dsp import magnitude, onset
     from .native_compat import analyzer_loops
     forward, backward, pair = analyzer_loops()
 
@@ -117,22 +119,32 @@ def fast_analyzer(density):
             basis = _spread_basis(size, width)
             return np.maximum(0., (basis[peaks]*vector[peaks,None]).max(axis=0))
 
-        def find_peaks(self, d, sr):
-            if not len(d):
-                return []
-            # Same operations as Analyzer.find_peaks, filtering all frequency
-            # rows in one SciPy call rather than 257 separate Python calls.
-            decay = 1 - .01*(self.density*np.sqrt(self.n_hop/352.8)/35)
-            s = np.abs(stft.stft(d, n_fft=self.n_fft, hop_length=self.n_hop,
-                                 window=np.hanning(self.n_fft+2)[1:-1]))
-            if np.max(s) > 0:
-                s = np.log(np.maximum(s, np.max(s)/1e6))
-                s -= np.mean(s)
-            s = lfilter([1, -1], [1, -.98], s, axis=1)[:-1]
+        def peak_points(self, s, decay):
+            from .rust_dsp import peak_points
+            points = peak_points(s, decay, self.maxpksperframe, self.f_sd)
+            if points is not None:
+                return points
             p = self._decaying_threshold_fwd_prune(s, decay)
             p = self._decaying_threshold_bwd_prune_peaks(s, p, decay)
-            cols, frequencies = np.nonzero(p.T)
-            return np.column_stack((cols, frequencies)).tolist()
+            return np.column_stack(np.nonzero(p.T))
+
+        def find_peaks(self, d, sr, *, spectrum=None, spectra=None, shift=0):
+            if not len(d):
+                return []
+            decay = 1 - .01*(self.density*np.sqrt(self.n_hop/352.8)/35)
+            key = ('raw-onset', shift)
+            s = spectra.get(key) if spectra is not None else None
+            if s is None:
+                s = spectrum if spectrum is not None else magnitude(
+                    d, np.hanning(self.n_fft+2)[1:-1], self.n_hop)
+                maximum = np.max(s)
+                if maximum > 0:
+                    s = np.log(np.maximum(s, maximum/1e6))
+                    s -= np.mean(s)
+                s = onset(s)
+                if spectra is not None:
+                    spectra[key] = s
+            return self.peak_points(s, decay).tolist()
 
         def _decaying_threshold_fwd_prune(self, sgram, a_dec):
             threshold = self.spreadpeaksinvector(np.max(sgram[:, :min(10, sgram.shape[1])], axis=1), self.f_sd)

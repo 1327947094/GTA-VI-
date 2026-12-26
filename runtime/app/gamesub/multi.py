@@ -11,7 +11,7 @@ import sys
 from math import gcd, isfinite
 
 import numpy as np
-from scipy.signal import resample_poly
+from .rust_dsp import resample_poly
 
 from .config import MISSION_SEARCH_INTERVAL
 from .fingerprint import mono
@@ -84,6 +84,9 @@ class AudioWindow:
 
 
 class Channel:
+    music_mode = game_mode = False
+    speech_peers = ()
+
     def __init__(self, resource, npc_mode='precision', *, broadcast=None):
         self.resource = resource
         self.broadcast = broadcast
@@ -106,6 +109,7 @@ class Channel:
         self.base_interval, self.base_warmup = self.interval, self.warmup
         self.engine = None
         self.search_peer = None
+        self.last_full_search = None
         self.police_peer = None
         self.police_locks = deque(maxlen=32)
         self.last_lock_end = None
@@ -137,6 +141,7 @@ class Channel:
             self.pending = self.last_submitted = self.last_stock_submission = None
             self._fast_active = False
             self._fast_start = None
+            self.last_full_search = None
             self.interval = self.base_interval
             self.last_lock_end = None
             self.police_locks.clear()
@@ -250,6 +255,32 @@ class Channel:
                 self.npc_result=generation,window,evidence
                 self.cv.notify()
 
+    def _speech_busy(self):
+        # Read published timings without taking another worker's lock.
+        # Only optional music work yields, never a speech confirmation.
+        return any(getattr(getattr(peer, 'published', None), 'work_ms', 0.)
+                   >= 1000 * min(SEARCH_INTERVAL, peer.base_interval)
+                   for peer in self.speech_peers if isinstance(peer, Channel))
+
+    def _short_search(self, end):
+        """Keep long-window recovery interleaved with low-latency probes."""
+        if not self._fast_active:
+            self.last_full_search = end
+            return False
+        if self.music_mode:
+            period = max(self.base_interval, 2 * SEARCH_INTERVAL)
+        elif self.game_mode and self.resource.id == 'music' and self.music_until is not None:
+            # Spare the speech workers when capture is already outrunning us.
+            if self.pending is not None or self.published.work_ms >= 1000 * SEARCH_INTERVAL:
+                return True
+            period = 1.5 if self._speech_busy() else 1.0
+        else:
+            return True
+        if self.last_full_search is None or end-self.last_full_search >= period-1e-5:
+            self.last_full_search = end
+            return False
+        return True
+
     def _update_search_state(self, engine, end):
         """Adaptive search-stage cadence and music/radio hand-off state.
 
@@ -275,7 +306,7 @@ class Channel:
             else:
                 if self._fast_start is None:
                     self._fast_start = end
-                self._fast_active = end - self._fast_start < MUSIC_SEARCH_BUDGET
+                self._fast_active = self.music_mode or end - self._fast_start < MUSIC_SEARCH_BUDGET
             until = None
             if playing and line.state == 'LOCKED' and line.audio_id:
                 with engine.d.lock:
@@ -295,14 +326,21 @@ class Channel:
                     # the song ended so the radio can speed up its opening talk.
                     self.music_ended_at = mark
                     self.music_end_mark = None
-            self.interval = SEARCH_INTERVAL if self._fast_active else self.base_interval
+            overloaded = self.game_mode and (engine.d.work_ms >= 1000 * SEARCH_INTERVAL
+                                             or self._speech_busy())
+            self.interval = (min(SEARCH_INTERVAL, self.base_interval)
+                             if self._fast_active and not overloaded else self.base_interval)
         elif self.resource.id == 'radio':
             peer = self.search_peer
             peer_until = getattr(peer, 'music_until', None) if peer is not None else None
             ended_at = getattr(peer, 'music_ended_at', None) if peer is not None else None
             music_far = peer_until is not None and end < peer_until - RADIO_MUSIC_LEAD
             post_song = ended_at is not None and 0 <= end - ended_at < RADIO_SEARCH_BUDGET
-            if music_far:
+            if self.music_mode:
+                # Keep looking for talk over song intros and station changes.
+                self._fast_start = None
+                self._fast_active = not fresh
+            elif music_far:
                 self._fast_start = None
                 self._fast_active = False
             elif post_song:
@@ -317,7 +355,7 @@ class Channel:
                 if self._fast_start is None:
                     self._fast_start = end
                 self._fast_active = end - self._fast_start < RADIO_SEARCH_BUDGET
-            self.interval = SEARCH_INTERVAL if self._fast_active else self.base_interval
+            self.interval = min(SEARCH_INTERVAL, self.base_interval) if self._fast_active else self.base_interval
 
     def _record_police_lock(self, line):
         # Called under cv on publication, including priority and multi-lane workers.
@@ -342,6 +380,8 @@ class Channel:
             lib.media_stereo = self.resource.id in MEDIA_CHANNELS
             if lib.media_stereo and self.broadcast is None and hasattr(lib, 'enable_live_media'):
                 lib.enable_live_media()
+            if self.broadcast is None and hasattr(lib, 'enable_live_spectrum'):
+                lib.enable_live_spectrum()
             display = Display()
             mission = None
             if (path := getattr(self.resource, 'mission_lyrics', None)) is not None:
@@ -423,6 +463,7 @@ class Channel:
                 try:
                     peer = self.police_peer
                     if self.resource.id == 'music':
+                        engine.tracker.music_mode = self.music_mode
                         engine.tracker.police_at = peer.police_lock_at(window.end) if peer is not None else None
                     lib.audio_channel_mask = window.channel_mask
                     if focused:
@@ -441,7 +482,7 @@ class Channel:
                         elif evidence is not None:
                             publish=(mode=='precision' and engine.accept_probe(pcm,window.end,evidence))
                         else:
-                            engine.step(pcm,window.end,fast=self._fast_active)
+                            engine.step(pcm,window.end,fast=self._short_search(window.end))
                     if mission is not None and not checking and (not focused or mission.waiting):
                         seconds = 2.2 if focused else 4.0
                         audio = window.pcm(lib.cfg)[-round(seconds * lib.cfg.rate):]
@@ -526,6 +567,10 @@ class Channel:
 
     def caption(self, now, offset, *, filter_stereo=True):
         with self.cv:
+            # A cached lyric cue must not outlive a withdrawn song timeline.
+            if self.resource.id == 'music' and self.published.line.state != 'LOCKED':
+                self.presentation = None
+                return None
             if (filter_stereo and self.resource.id in MEDIA_CHANNELS
                     and self.published.media_stereo_suppressed):
                 return None
@@ -828,9 +873,15 @@ class MultiEngine:
                        broadcast=self.broadcast if resource.id in ('radio','music') else None)
 
     def _link_search_peers(self):
+        ids = {c.resource.id for c in self.channels}
+        for channel in self.channels:
+            if channel.resource.id in ('music', 'radio'):
+                channel.music_mode = ids == {'radio', 'music'}
+                channel.game_mode = ids == {'radio', 'music', 'npc', 'police_unified'}
         music = next((c for c in self.channels if c.resource.id == 'music'), None)
         if music is not None:
             music.police_peer = next((c for c in self.channels if c.resource.id == 'police_unified'), None)
+            music.speech_peers = tuple(c for c in self.channels if c.resource.id in ('npc', 'police_unified'))
         for channel in self.channels:
             if channel.resource.id == 'radio':
                 channel.search_peer = music

@@ -26,11 +26,37 @@ class PoliceReplyTest(unittest.TestCase):
             return self.primary
         return Evidence(discovery=Match("reply", 1., end, .9, 12, 0, .1), query_view="ch1")
 
+    def test_strong_onset_requires_aligned_waveform(self):
+        from gamesub.target_fingerprint import TargetOptions, WaveformVerifier
+        sr = self.cfg.rate
+        verifier = WaveformVerifier(sr, TargetOptions())
+        rng = np.random.default_rng(42)
+        ref = rng.normal(size=3*sr)
+        query = np.r_[np.zeros(sr), ref[:sr]]
+        self.assertIsNone(verifier(query, ref, 1.))
+        self.assertIsNotNone(verifier(query, ref, 1., strong_onset=True))
+        self.assertIsNone(verifier(query, ref[::-1], 1., strong_onset=True))
+        self.assertIsNone(verifier(ref[:sr//2], ref, .5, strong_onset=True))
+
     def test_short_reply_still_requires_confirmation(self):
         match = self.engine.step(self.pcm, 12.)
         self.assertEqual(self.windows, [self.pcm.shape, (round(self.cfg.rate*1.5), 2)])
         self.assertEqual(match.audio_id, "reply")
         self.assertNotEqual(self.engine.tracker.line.state, "LOCKED")
+
+    def test_opening_needs_independent_matching_suffix(self):
+        from gamesub.target_fingerprint import TargetOptions, WaveformVerifier, short_pair
+        sr = self.cfg.rate
+        verifier = WaveformVerifier(sr, TargetOptions())
+        rng = np.random.default_rng(43)
+        ref = rng.normal(size=3*sr)
+        pcm = np.r_[np.zeros(sr), ref[:sr]]
+        pair = short_pair(verifier, pcm, ref, 1., 1., opening=True)
+        self.assertLessEqual(pair['fit_last'], pair['held_first'])
+        self.assertGreater(pair['held_corr'], .99)
+        self.assertIsNone(short_pair(verifier, pcm, ref, 1., .9, opening=True))
+        pcm[pair['held_first']:] = rng.normal(size=len(pcm)-pair['held_first'])
+        self.assertIsNone(short_pair(verifier, pcm, ref, 1., 1., opening=True))
 
     def test_empty_probes_are_spaced_but_primary_still_runs_every_tick(self):
         self.engine.lib.evidence = lambda y, *args: self.windows.append(len(y)) or Evidence()

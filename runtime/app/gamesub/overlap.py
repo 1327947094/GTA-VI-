@@ -1,7 +1,6 @@
 """Verify an already identified track when another speaker masks its landmarks."""
 import numpy as np
-from scipy.ndimage import maximum_filter1d, uniform_filter1d
-from .vendor import stft
+from .rust_dsp import magnitude, overlap_peaks
 
 _WINDOW=np.hanning(514)[1:-1]
 # Compare the predicted timing with deliberately misaligned copies of the SAME
@@ -42,12 +41,9 @@ def verify_rows(rows,y,center,*,cache=None,view=None):
     key=('overlap',view)
     peaks=cache.get(key) if cache is not None else None
     if peaks is None:
-        spec=np.abs(stft.stft(y,n_fft=512,hop_length=256,window=_WINDOW)).T[:,:256]
+        spec=magnitude(y,_WINDOW,256).T[:,:256]
         spec=np.log(np.maximum(spec.max()*1e-6,spec)+1e-10)
-        contrast=spec-uniform_filter1d(spec,13,axis=1)
-        contrast-=.75*uniform_filter1d(contrast,21,axis=0)
-        peaks=(spec>=maximum_filter1d(spec,5,axis=1)) & (contrast>.40)
-        peaks=maximum_filter1d(peaks,3,axis=0)
+        peaks=overlap_peaks(spec)
         if cache is not None:cache[key]=peaks
     # Each vote needs both original frequency bins at their original separation.
     # Only decoys wrap; exclude wrapped pairs from the actual candidate.
