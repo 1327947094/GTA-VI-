@@ -130,6 +130,8 @@ class Engine:
         self.loaded=None
         self.police=PoliceState()
         self.police_origin=None
+        self.last_police_lock=None
+        self.last_reply_probe=None
         self.police_occurrence=0
         self.last_step=None
         self.last_evidence=Evidence()
@@ -157,6 +159,8 @@ class Engine:
         self.priority_committed=False
         self.police=PoliceState()
         self.police_origin=None
+        self.last_police_lock=None
+        self.last_reply_probe=None
         with self.d.lock:
             self.d.line=Timeline()
             self.d.media_stereo_blocked=None
@@ -195,6 +199,19 @@ class Engine:
                 evidence=self.lib.evidence(y[-count:],end,expected,elapsed)
                 if count<len(y) and not fast and not (evidence.discovery or evidence.continuation):
                     evidence=self.lib.evidence(y,end,expected,elapsed)
+                # A short reply can be buried under the previous dispatch.
+                # Retry only an empty search, with independent channel checks
+                # and the normal verifier and multi-tick confirmation. Don't
+                # start another search if this tick is already overdue. Space
+                # empty retries by half a second without slowing verification.
+                if (self.last_police_lock is not None and 0 < end-self.last_police_lock <= 3.
+                        and expected is None and not evidence.ambiguous
+                        and not (evidence.discovery or evidence.continuation)
+                        and len(y)>round(1.5*c.rate)
+                        and (self.last_reply_probe is None or end-self.last_reply_probe >= .5-1e-5)
+                        and time.perf_counter()-start < c.interval):
+                    self.last_reply_probe=end
+                    evidence=self.lib.evidence(y[-round(1.5*c.rate):],end,None,elapsed)
         if evidence.query_view is not None and (evidence.discovery or evidence.continuation):
             self.query_pcm=audio_view(y,evidence.query_view,mask)
             level=level_db(self.query_pcm)
@@ -202,7 +219,8 @@ class Engine:
         reanchored=None
         if (not silent and self.song_channel and self.continuity.playing
                 and evidence.continuation is None and not evidence.ambiguous):
-            reanchored=self._local_reanchor(y,end,evidence)
+            # The landmark extractor expects one time series, even on stereo replay.
+            reanchored=self._local_reanchor(self.query_pcm,end,evidence)
         if reanchored is not None:
             evidence=replace(evidence,continuation=reanchored)
         self.last_evidence=evidence
@@ -368,6 +386,8 @@ class Engine:
                     police_status=police.snapshot()
         if commit_guard is not None and not commit_guard():
             return False
+        if catalog and line.state=='LOCKED' and line.match:
+            self.last_police_lock=line.match.capture_timestamp
         self.tracker=tracker
         with self.d.lock:
             self.d.level=level

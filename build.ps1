@@ -57,6 +57,7 @@ if (-not (Test-Path -LiteralPath $binDir -PathType Container)) {
 }
 
 $artifacts = @(
+    @{ Source = (Join-Path $releaseDir 'veyra_dsp.dll'); Dest = (Join-Path $binDir 'veyra_dsp.dll') },
     @{ Source = (Join-Path $releaseDir 'veyrasub.exe'); Dest = (Join-Path $Root 'VeyraSub.exe') },
     @{ Source = (Join-Path $releaseDir 'veyrasub-core.exe'); Dest = (Join-Path $binDir 'veyrasub-core.exe') }
 )

@@ -190,10 +190,12 @@ bash scripts/build_macos.sh --skip-build --skip-runtime --no-package --skip-sign
 2. **build**（未 `--skip-build`）：检查 `cargo` / `rustc` ≥ 1.85、Xcode Command Line Tools（`xcode-select -p`、`clang`）、已安装的 Rust target `aarch64-apple-darwin`（缺失时提示 `rustup target add aarch64-apple-darwin`），然后：
 
    ```bash
-   cargo build --release --target aarch64-apple-darwin --bin veyrasub --bin veyrasub-core
+   cargo build --release --target aarch64-apple-darwin --lib --bin veyrasub --bin veyrasub-core
    ```
 
-   产物在 `target/aarch64-apple-darwin/release/{veyrasub, veyrasub-core}`。统一传 `--target` 即使 Mac 本身是 arm64 也更稳（不会受本机默认 target 或额外 linker 配置影响）。
+   产物在 `target/aarch64-apple-darwin/release/`，包括 `veyrasub`、`veyrasub-core` 和 `libveyra_dsp.dylib`。复用旧运行时时，请确认 `runtime-macos/app/gamesub/rust_dsp.py` 支持 macOS。可用 `python3 scripts/setup_runtime_macos.py --dest runtime-macos --force` 从当前源码重新生成运行时。
+
+   组装脚本将动态库放入 `Contents/Frameworks/`。构建脚本完成签名后，用包内 Python 验证动态库加载、中值滤波和候选排序，再生成压缩包。
 3. **runtime**（未 `--skip-runtime`）：依次尝试 `--runtime-dir` → 仓库 `runtime/`（仅当 `runtime-ready.json` 的 `platform == "macos-arm64"`）→ `runtime-macos/` → 都没有时运行 `python3 scripts/setup_runtime_macos.py --dest runtime-macos`。仓库现有的 Windows `runtime/` 会被保留、不会被改写。
 4. **assemble**：`python3 scripts/macos/assemble.py --version 0.6.1 --release-dir <release> --runtime-dir <runtime> --dist-dir <dist>`。它按白名单复制：两个可执行文件到 `Contents/MacOS/`（0755），`assets/`、`docs/`、`licenses/`、`README.md`、`LICENSE` 到 `Contents/Resources/`，运行时副本（保留符号链接、过滤垃圾文件），用 `scripts/Info.plist.template` 生成 `Contents/Info.plist`，并在 macOS 上由 `sips` + `iconutil` 生成 `Contents/Resources/AppIcon.icns`。先在 `dist/.VeyraSub.app.staging-XXXX/` 组装，成功后原子替换 `dist/VeyraSub.app`；已存在的 `dist/VeyraSub.app` 只有在看起来是本脚本先前的产物（有 `Contents/Info.plist`）时才会被替换，否则拒绝并保留原目录。
 5. **sign**（未 `--skip-sign`）：`python3 scripts/macos/codesign.py --app dist/VeyraSub.app`，详见下一节。
@@ -207,7 +209,7 @@ bash scripts/build_macos.sh --skip-build --skip-runtime --no-package --skip-sign
 python3 scripts/setup_runtime_macos.py --dest runtime-macos
 
 # 2) 编译
-cargo build --release --target aarch64-apple-darwin --bin veyrasub --bin veyrasub-core
+cargo build --release --target aarch64-apple-darwin --lib --bin veyrasub --bin veyrasub-core
 
 # 3) 组装 app（可单独运行；--runtime-dir 必须是 macOS 运行时，Windows runtime/ 会被拒绝）
 python3 scripts/macos/assemble.py --version 0.6.1 --release-dir target/aarch64-apple-darwin/release \
@@ -353,7 +355,7 @@ codesign --verify --deep --strict --verbose=2 VeyraSub.app
 
 ```bash
 # 编译（脚本已做同样的事）
-cargo build --release --target aarch64-apple-darwin --bin veyrasub --bin veyrasub-core
+cargo build --release --target aarch64-apple-darwin --lib --bin veyrasub --bin veyrasub-core
 R=target/aarch64-apple-darwin/release
 
 # 版本与帮助

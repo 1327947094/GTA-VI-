@@ -3,6 +3,35 @@ import numpy as np
 from numba import njit
 
 
+@njit(cache=True, nogil=True)
+def rolling_median21(spectrum):
+    """Finite inputs only. Match a (1, 21) median with nearest-edge padding."""
+    rows, cols = spectrum.shape
+    result = np.empty_like(spectrum)
+    window = np.empty(21, np.float64)
+    for row in range(rows):
+        for i in range(21):
+            window[i] = spectrum[row, min(max(i-10, 0), cols-1)]
+        window.sort()
+        result[row, 0] = window[10]
+        for col in range(1, cols):
+            outgoing = spectrum[row, max(0, col-11)]
+            incoming = spectrum[row, min(cols-1, col+10)]
+            if outgoing != incoming:
+                i = 0
+                while window[i] != outgoing:
+                    i += 1
+                while i < 20 and window[i+1] < incoming:
+                    window[i] = window[i+1]
+                    i += 1
+                while i > 0 and window[i-1] > incoming:
+                    window[i] = window[i-1]
+                    i -= 1
+                window[i] = incoming
+            result[row, col] = window[10]
+    return result
+
+
 @njit(cache=True)
 def eligible_offsets(keys, minimum):
     """Merge three sorted offset streams without sorting a 3N concatenation.

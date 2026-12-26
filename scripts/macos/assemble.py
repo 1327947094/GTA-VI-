@@ -11,6 +11,7 @@ install root -- see ``src/mac/sys.rs::install_root``)::
     VeyraSub.app/Contents/Info.plist
     VeyraSub.app/Contents/MacOS/veyrasub
     VeyraSub.app/Contents/MacOS/veyrasub-core
+    VeyraSub.app/Contents/Frameworks/libveyra_dsp.dylib
     VeyraSub.app/Contents/Resources/assets/      (fonts, icons, settings.html)
     VeyraSub.app/Contents/Resources/docs/        (README/USER_GUIDE/快速开始 ...; BUILD_MACOS.md excluded)
     VeyraSub.app/Contents/Resources/licenses/
@@ -101,6 +102,8 @@ def runtime_problems(runtime_dir: Path):
         if not (runtime_dir / rel).exists():
             problems.append("macOS runtime is incomplete: missing %s under %s" % (rel, runtime_dir))
     libs = runtime_dir / "libs"
+    if not (runtime_dir / common.RUNTIME_APPSUB / "rust_dsp.py").is_file():
+        problems.append("missing rust_dsp.py; refresh the worker with scripts/setup_runtime_macos.py --force --dest " + str(runtime_dir))
     if libs.exists() or libs.is_symlink():
         if not libs.is_symlink():
             problems.append(
@@ -213,7 +216,7 @@ def assemble_app(version, release_dir, runtime_dir, dist_dir, *, icon=True, log=
     runtime_dir = Path(runtime_dir) if runtime_dir else None
 
     missing = []
-    for name in (common.BUNDLE_EXECUTABLE, common.CORE_EXECUTABLE):
+    for name in (common.BUNDLE_EXECUTABLE, common.CORE_EXECUTABLE, common.DSP_LIBRARY):
         if not (release_dir / name).is_file():
             missing.append(str(release_dir / name))
     for rel in ("assets/fonts/NotoSansSC-VF.ttf", "README.md", "LICENSE"):
@@ -240,6 +243,9 @@ def assemble_app(version, release_dir, runtime_dir, dist_dir, *, icon=True, log=
         resources = contents / "Resources"
         macos.mkdir(parents=True)
         resources.mkdir(parents=True)
+        frameworks = contents / "Frameworks"
+        frameworks.mkdir()
+        shutil.copy2(release_dir / common.DSP_LIBRARY, frameworks / common.DSP_LIBRARY)
 
         log("  [assemble] executables -> Contents/MacOS/")
         for name, source_name in ((common.BUNDLE_EXECUTABLE, common.BUNDLE_EXECUTABLE),

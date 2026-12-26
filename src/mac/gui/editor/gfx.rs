@@ -744,9 +744,11 @@ fn draw_selection(cv: &Canvas, ed: &Editor) {
     }
 }
 
-fn draw_hint(cv: &Canvas) {
+include!("../../../editor_controls_draw.rs");
+
+fn draw_hint(cv: &Canvas, ed: &Editor) {
     let s = cv.s;
-    let hint = "拖动卡片移动 · 拖动圆形手柄缩放";
+    let hint = &editor_hint(ed);
     let fs = 11.5 * s;
     let tw = cv.measure(hint, fs, false);
     let w = tw + 30.0 * s;
@@ -1114,7 +1116,9 @@ fn draw_bar_step(cv: &Canvas, ed: &Editor, sg: &StepGeom, value: &str, is_opacit
 
 fn draw_bottom_bar(cv: &Canvas, ed: &Editor) -> Result<(), String> {
     let s = cv.s;
+    if dragging(ed) { return Ok(()); }
     let bg = bar_geom(ed);
+    if ed.folded { draw_fold_button(cv, ed, &bg); return Ok(()); }
     let r = bg.rect;
     let hv = ed.hover.as_deref();
 
@@ -1122,13 +1126,8 @@ fn draw_bottom_bar(cv: &Canvas, ed: &Editor) -> Result<(), String> {
     cv.fill_grad_rr(r, 24.0 * s, hexc("#111925", 0.975), hexc("#0C121D", 0.975));
     cv.stroke_rr(r, 24.0 * s, rgba(1.0, 1.0, 1.0, 0.105), 1.0 * s);
 
-    // title + subtitle
-    let title = "布局与样式";
-    let tfs = 16.0 * s;
-    let tw = cv.measure(title, tfs, true);
-    let title_x = r.x + 24.0 * s;
-    let _ = cv.text_in(title, R::new(title_x, r.y + 20.0 * s, tw + 14.0 * s, 24.0 * s), tfs, true, col(TEXT1, 1.0), Align::Left);
-    let sub_x = title_x + tw + 12.0 * s;
+    draw_fold_button(cv, ed, &bg);
+    let sub_x = r.x + 122.0 * s;
     let sub_w = (bg.categories_label.x - 8.0 * s - sub_x).max(10.0 * s);
     if ed.categories_locked {
         // The subtitle slot becomes the lock notice while recognition runs.
@@ -1141,7 +1140,7 @@ fn draw_bottom_bar(cv: &Canvas, ed: &Editor) -> Result<(), String> {
             Align::Left,
         );
     } else {
-        let _ = cv.text_in("即时预览 · 保存后生效", R::new(sub_x, r.y + 22.0 * s, sub_w, 20.0 * s), 11.5 * s, false, col(TEXT3, 1.0), Align::Left);
+        let _ = cv.text_in("拖动时自动隐藏", R::new(sub_x, r.y + 22.0 * s, sub_w, 20.0 * s), 11.5 * s, false, col(TEXT3, 1.0), Align::Left);
     }
 
     // 识别类别: four multi-select toggles (radio / music / npc / police) in
@@ -1400,7 +1399,8 @@ pub(super) fn draw_editor(rt: &Target, ed: &Editor) {
     }
     // 3. selection ring + 8 handles, then the hint capsule
     draw_selection(&cv, ed);
-    draw_hint(&cv);
+    if dragging(ed) { return; }
+    draw_hint(&cv, ed);
     // 4. toolbars (selected last, on top)
     for k in paint_order(ed.selected) {
         let _ = draw_toolbar(&cv, ed, k);
@@ -1411,4 +1411,5 @@ pub(super) fn draw_editor(rt: &Target, ed: &Editor) {
     if let Some(pg) = pop_geom(ed) {
         let _ = draw_popover(&cv, ed, &pg);
     }
+    draw_number_focus(&cv, ed);
 }

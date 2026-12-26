@@ -1,4 +1,5 @@
 """Shared capture windows, independent latest-only workers, and timed captions."""
+from collections import deque
 from concurrent.futures import Future
 from copy import copy
 from dataclasses import replace
@@ -105,6 +106,8 @@ class Channel:
         self.base_interval, self.base_warmup = self.interval, self.warmup
         self.engine = None
         self.search_peer = None
+        self.police_peer = None
+        self.police_locks = deque(maxlen=32)
         self.last_lock_end = None
         self.music_until = None
         self.music_ended_at = None
@@ -136,6 +139,7 @@ class Channel:
             self._fast_start = None
             self.interval = self.base_interval
             self.last_lock_end = None
+            self.police_locks.clear()
             self.music_until = None
             self.music_ended_at = None
             self.music_end_mark = None
@@ -315,6 +319,22 @@ class Channel:
                 self._fast_active = end - self._fast_start < RADIO_SEARCH_BUDGET
             self.interval = SEARCH_INTERVAL if self._fast_active else self.base_interval
 
+    def _record_police_lock(self, line):
+        # Called under cv on publication, including priority and multi-lane workers.
+        if self.resource.id != 'police_unified' or line.state != 'LOCKED' or line.match is None:
+            return
+        stamp = line.match.capture_timestamp
+        if self.last_lock_end is None or stamp > self.last_lock_end:
+            self.last_lock_end = stamp
+        # Independent lanes may publish out of capture order.
+        if stamp not in self.police_locks:
+            self.police_locks.append(stamp)
+
+    def police_lock_at(self, end):
+        # The police worker may already be processing a later capture window.
+        with self.cv:
+            return max((t for t in self.police_locks if t <= end), default=None)
+
     def _run(self):
         lib = engine = None
         try:
@@ -401,6 +421,9 @@ class Channel:
                 lib.query_cache = window
                 publish=True
                 try:
+                    peer = self.police_peer
+                    if self.resource.id == 'music':
+                        engine.tracker.police_at = peer.police_lock_at(window.end) if peer is not None else None
                     lib.audio_channel_mask = window.channel_mask
                     if focused:
                         # Only the pending mission references are queried below.
@@ -480,6 +503,7 @@ class Channel:
                             if hasattr(display, name):
                                 setattr(published, name, getattr(display, name))
                         self.published = published
+                        self._record_police_lock(published.line)
                         if self.broadcast is not None and not focused:
                             self.tracking_broadcast=engine.tracker.expected(window.end) is not None
                             self.stream_stats = dict(stream_checks=engine.stream_checks,
@@ -696,6 +720,7 @@ class PriorityVerifyChannel(Channel):
                                      'source_kind', 'police_status', 'police_report'):
                             setattr(published, name, getattr(display, name))
                         self.published = published
+                        self._record_police_lock(published.line)
                         if (self.pending is None and self.latest_window is not None
                                 and self.latest_window.end-window.end >= self.resource.config.interval-1e-5
                                 and engine.tracker.pending(self.latest_window.end) is not None):
@@ -804,6 +829,8 @@ class MultiEngine:
 
     def _link_search_peers(self):
         music = next((c for c in self.channels if c.resource.id == 'music'), None)
+        if music is not None:
+            music.police_peer = next((c for c in self.channels if c.resource.id == 'police_unified'), None)
         for channel in self.channels:
             if channel.resource.id == 'radio':
                 channel.search_peer = music

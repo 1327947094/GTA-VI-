@@ -65,7 +65,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, GetWindowThreadProcessId,
     HTCLIENT, IDC_ARROW, IDC_HAND, IDC_SIZENS, IDC_SIZENESW, IDC_SIZENWSE, IDC_SIZEWE, IDC_SIZEALL,
     LoadCursorW, PostMessageW, RegisterClassExW, SetCursor, SetForegroundWindow, ShowWindow,
-    UpdateLayeredWindow, SW_HIDE, SW_SHOW, ULW_ALPHA, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN,
+    UpdateLayeredWindow, SW_HIDE, SW_SHOW, ULW_ALPHA, WM_CLOSE, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP,
 };
@@ -263,6 +263,8 @@ pub fn open(
             popover: None,
             drag: None,
             hover: None,
+            input: None,
+            folded: false,
             cursor: CursorKind::Arrow,
             name_w,
             render: None,
@@ -366,6 +368,8 @@ struct Editor {
     popover: Option<PopoverState>,
     drag: Option<DragState>,
     hover: Option<String>,
+    input: Option<NumberEdit>,
+    folded: bool,
     cursor: CursorKind,
     /// Measured widths (physical px) of the four toolbar name texts.
     name_w: [f32; 4],
@@ -531,6 +535,7 @@ impl PopKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ctl {
+    Edit(Number),
     Bg,
     Text,
     FontMinus,
@@ -578,6 +583,7 @@ impl Field {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PopCtl {
+    Edit(Number),
     Swatch(usize),
     Step(Field, i32),
     EnableShadow,
@@ -585,6 +591,8 @@ enum PopCtl {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BotCtl {
+    Edit(Number),
+    Fold,
     Restore,
     Cancel,
     Save,
@@ -992,7 +1000,7 @@ fn bar_geom_for(s: f32, cw: f32, ch: f32) -> BarGeom {
         i += 1;
     }
     let delay = R::new(rect.r() - 24.0 * s - 152.0 * s, y + 63.0 * s, 152.0 * s, 34.0 * s);
-    let opacity = R::new(delay.x - 32.0 * s - 132.0 * s, y + 63.0 * s, 132.0 * s, 34.0 * s);
+    let opacity = R::new(delay.x - 80.0 * s - 132.0 * s, y + 63.0 * s, 132.0 * s, 34.0 * s);
     let delay_step = StepGeom {
         rect: delay,
         minus: R::new(delay.x, delay.y, 30.0 * s, 34.0 * s),
@@ -1050,9 +1058,7 @@ fn bar_geom_for(s: f32, cw: f32, ch: f32) -> BarGeom {
     }
 }
 
-fn bar_geom(ed: &Editor) -> BarGeom {
-    bar_geom_for(ed.scale, ed.cw, ed.ch)
-}
+include!("../editor_controls.rs");
 
 fn pop_geom(ed: &Editor) -> Option<PopGeom> {
     let pop = ed.popover?;
@@ -1467,6 +1473,7 @@ fn build_hits(ed: &Editor) -> Vec<Hit> {
 fn push_toolbar_hits(ed: &Editor, k: RegionKey, out: &mut Vec<Hit>) {
     let tg = toolbar_geom(ed, k);
     let rc = ed.draft.region(k);
+    push_region_inputs(ed, k, &tg, out);
     let p = format!("toolbar.{}.", k.key());
     out.push(
         Hit::new(format!("{p}bg"), tg.bg, Act::Toolbar(k, Ctl::Bg), "button")
@@ -1541,7 +1548,10 @@ fn push_toolbar_hits(ed: &Editor, k: RegionKey, out: &mut Vec<Hit>) {
 }
 
 fn push_bar_hits(ed: &Editor, out: &mut Vec<Hit>) {
+    if dragging(ed) { return; }
     let b = bar_geom(ed);
+    push_bar_inputs(ed, &b, out);
+    if ed.folded { return; }
     out.push(Hit::new("editor.restore_defaults".into(), b.restore, Act::Bottom(BotCtl::Restore), "button").label("恢复默认"));
     out.push(Hit::new("editor.cancel".into(), b.cancel, Act::Bottom(BotCtl::Cancel), "button").label("取消"));
     out.push(Hit::new("editor.save".into(), b.save, Act::Bottom(BotCtl::Save), "button").label("保存并关闭"));
@@ -1645,6 +1655,10 @@ fn push_pop_hits(ed: &Editor, pg: &PopGeom, out: &mut Vec<Hit>) {
         );
     }
     for (field, row) in &pg.rows {
+        let n = Number::Style(k, *field);
+        out.push(Hit::new(format!("{}.value", field.id()), between(row.minus, row.plus),
+            Act::Pop(k, PopCtl::Edit(n)), "input").label(field.label()).region(k)
+            .value(n.value(&ed.draft)).disabled(field.is_shadow() && !rc.shadow_enabled));
         for dir in [-1i32, 1i32] {
             let rect = if dir < 0 { row.minus } else { row.plus };
             let dis = field_disabled(rc, *field, dir);
@@ -1666,7 +1680,7 @@ fn push_pop_hits(ed: &Editor, pg: &PopGeom, out: &mut Vec<Hit>) {
 }
 
 /// Top-most enabled control under the pointer, respecting layer priority:
-/// popover → selected toolbar → other toolbars → bottom bar → handles →
+/// popover → bottom bar → selected toolbar → other toolbars → handles →
 /// region bodies. `None` when the pointer is over blank space, over a
 /// toolbar/bar background, over a disabled control or outside an open popover.
 fn hit_test(ed: &Editor, mx: f32, my: f32) -> Option<Hit> {
@@ -1682,6 +1696,14 @@ fn hit_test(ed: &Editor, mx: f32, my: f32) -> Option<Hit> {
         }
         return None;
     }
+    if bar_geom(ed).rect.contains(mx, my) {
+        return hits
+            .iter()
+            .find(|h| {
+                matches!(h.act, Act::Bottom(_)) && !h.disabled && h.rect.contains(mx, my)
+            })
+            .cloned();
+    }
     for k in top_hit_order(ed.selected) {
         if toolbar_geom(ed, k).rect.contains(mx, my) {
             return hits
@@ -1693,14 +1715,6 @@ fn hit_test(ed: &Editor, mx: f32, my: f32) -> Option<Hit> {
                 })
                 .cloned();
         }
-    }
-    if bar_geom(ed).rect.contains(mx, my) {
-        return hits
-            .iter()
-            .find(|h| {
-                matches!(h.act, Act::Bottom(_)) && !h.disabled && h.rect.contains(mx, my)
-            })
-            .cloned();
     }
     if let Some(h) = hits.iter().find(|h| {
         matches!(h.act, Act::Resize(kk, _) if kk == ed.selected) && h.rect.contains(mx, my)
@@ -1803,6 +1817,7 @@ fn dispatch(ed: &mut Editor, act: &Act) -> Option<EditorOutcome> {
         Act::Toolbar(k, ctl) => {
             ed.selected = k;
             match ctl {
+                Ctl::Edit(n) => begin_number(ed, n),
                 Ctl::Bg => toggle_pop(ed, k, PopKind::Bg),
                 Ctl::Text => toggle_pop(ed, k, PopKind::Text),
                 Ctl::FontMinus => {
@@ -1844,6 +1859,7 @@ fn dispatch(ed: &mut Editor, act: &Act) -> Option<EditorOutcome> {
         Act::Pop(k, pctl) => {
             ed.selected = k;
             match pctl {
+                PopCtl::Edit(n) => begin_number(ed, n),
                 PopCtl::EnableShadow => {
                     let rc = ed.draft.region_mut(k);
                     rc.shadow_enabled = !rc.shadow_enabled;
@@ -1878,6 +1894,8 @@ fn dispatch(ed: &mut Editor, act: &Act) -> Option<EditorOutcome> {
         }
         Act::Bottom(ctl) => {
             match ctl {
+                BotCtl::Edit(n) => begin_number(ed, n),
+                BotCtl::Fold => ed.folded = !ed.folded,
                 BotCtl::Restore => {
                     let wl = ed.cw / ed.scale;
                     let hl = ed.ch / ed.scale;
@@ -1922,10 +1940,11 @@ fn dispatch(ed: &mut Editor, act: &Act) -> Option<EditorOutcome> {
 }
 
 fn on_mouse_down(ed: &mut Editor, mx: f32, my: f32) -> Option<EditorOutcome> {
+    commit_number(ed);
     let hits = build_hits(ed);
 
     // 1. An open popover is modal: clicks inside it go to its controls only;
-    //    clicks outside close it and are consumed — except toolbar buttons,
+    //    clicks outside close it and are consumed — except toolbar and global buttons,
     //    which close the old popover and perform their own action.
     if let Some(pg) = pop_geom(ed) {
         if pg.rect.contains(mx, my) {
@@ -1940,7 +1959,19 @@ fn on_mouse_down(ed: &mut Editor, mx: f32, my: f32) -> Option<EditorOutcome> {
             return None;
         }
         ed.popover = None;
-        if let Some(h) = toolbar_button_at(&hits, ed.selected, mx, my) {
+        if !bar_geom(ed).rect.contains(mx, my) {
+            return toolbar_button_at(&hits, ed.selected, mx, my)
+                .filter(|h| !h.disabled)
+                .and_then(|h| dispatch(ed, &h.act));
+        }
+    }
+
+    // 2. Bottom bar (it sits above cards/handles).
+    if bar_geom(ed).rect.contains(mx, my) {
+        if let Some(h) = hits
+            .iter()
+            .find(|h| matches!(h.act, Act::Bottom(_)) && h.rect.contains(mx, my))
+        {
             if !h.disabled {
                 return dispatch(ed, &h.act);
             }
@@ -1948,7 +1979,7 @@ fn on_mouse_down(ed: &mut Editor, mx: f32, my: f32) -> Option<EditorOutcome> {
         return None;
     }
 
-    // 2. Toolbars: selected one first, then the others.
+    // 3. Toolbars: selected one first, then the others.
     for k in top_hit_order(ed.selected) {
         if toolbar_geom(ed, k).rect.contains(mx, my) {
             if let Some(h) = hits
@@ -1961,19 +1992,6 @@ fn on_mouse_down(ed: &mut Editor, mx: f32, my: f32) -> Option<EditorOutcome> {
             }
             return None;
         }
-    }
-
-    // 3. Bottom bar (it sits above cards/handles).
-    if bar_geom(ed).rect.contains(mx, my) {
-        if let Some(h) = hits
-            .iter()
-            .find(|h| matches!(h.act, Act::Bottom(_)) && h.rect.contains(mx, my))
-        {
-            if !h.disabled {
-                return dispatch(ed, &h.act);
-            }
-        }
-        return None;
     }
 
     // 4. Handles of the selected region.
@@ -2808,9 +2826,11 @@ fn draw_selection(cv: &Canvas, ed: &Editor) {
     }
 }
 
-fn draw_hint(cv: &Canvas) {
+include!("../editor_controls_draw.rs");
+
+fn draw_hint(cv: &Canvas, ed: &Editor) {
     let s = cv.s;
-    let hint = "拖动卡片移动 · 拖动圆形手柄缩放";
+    let hint = &editor_hint(ed);
     let fs = 11.5 * s;
     let tw = cv.measure(hint, fs, false);
     let w = tw + 30.0 * s;
@@ -3184,7 +3204,9 @@ fn draw_bar_step(
 
 fn draw_bottom_bar(cv: &Canvas, ed: &Editor) -> Result<(), String> {
     let s = cv.s;
+    if dragging(ed) { return Ok(()); }
     let bg = bar_geom(ed);
+    if ed.folded { draw_fold_button(cv, ed, &bg); return Ok(()); }
     let r = bg.rect;
     let hv = ed.hover.as_deref();
 
@@ -3192,13 +3214,8 @@ fn draw_bottom_bar(cv: &Canvas, ed: &Editor) -> Result<(), String> {
     cv.fill_grad_rr(r, 24.0 * s, hexc("#111925", 0.975), hexc("#0C121D", 0.975));
     cv.stroke_rr(r, 24.0 * s, rgba(1.0, 1.0, 1.0, 0.105), 1.0 * s);
 
-    // title + subtitle
-    let title = "布局与样式";
-    let tfs = 16.0 * s;
-    let tw = cv.measure(title, tfs, true);
-    let title_x = r.x + 24.0 * s;
-    let _ = cv.text_in(title, R::new(title_x, r.y + 20.0 * s, tw + 14.0 * s, 24.0 * s), tfs, true, col(TEXT1, 1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
-    let sub_x = title_x + tw + 12.0 * s;
+    draw_fold_button(cv, ed, &bg);
+    let sub_x = r.x + 122.0 * s;
     let sub_w = (bg.categories_label.x - 8.0 * s - sub_x).max(10.0 * s);
     if ed.categories_locked {
         // The subtitle slot becomes the lock notice while recognition runs.
@@ -3211,7 +3228,7 @@ fn draw_bottom_bar(cv: &Canvas, ed: &Editor) -> Result<(), String> {
             DWRITE_TEXT_ALIGNMENT_LEADING,
         );
     } else {
-        let _ = cv.text_in("即时预览 · 保存后生效", R::new(sub_x, r.y + 22.0 * s, sub_w, 20.0 * s), 11.5 * s, false, col(TEXT3, 1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
+        let _ = cv.text_in("拖动时自动隐藏", R::new(sub_x, r.y + 22.0 * s, sub_w, 20.0 * s), 11.5 * s, false, col(TEXT3, 1.0), DWRITE_TEXT_ALIGNMENT_LEADING);
     }
 
     // 识别类别: four multi-select toggles (radio / music / npc / police) in
@@ -3465,7 +3482,8 @@ fn draw_editor(cv: &Canvas, ed: &Editor) -> Result<(), String> {
     }
     // 3. selection ring + 8 handles, then the hint capsule
     draw_selection(cv, ed);
-    draw_hint(cv);
+    if dragging(ed) { return Ok(()); }
+    draw_hint(cv, ed);
     // 4. toolbars (selected last, on top)
     for k in paint_order(ed.selected) {
         draw_toolbar(cv, ed, k)?;
@@ -3476,6 +3494,7 @@ fn draw_editor(cv: &Canvas, ed: &Editor) -> Result<(), String> {
     if let Some(pg) = pop_geom(ed) {
         draw_popover(cv, ed, &pg)?;
     }
+    draw_number_focus(cv, ed);
     Ok(())
 }
 
@@ -3729,7 +3748,8 @@ fn handle_ui_message(
                         let _ = paint(ed);
                     }
                 } else {
-                    ed.drag = None;
+                    end_drag(ed);
+                    let _ = paint(ed);
                 }
             } else {
                 let hit = hit_test(ed, x, y);
@@ -3743,7 +3763,7 @@ fn handle_ui_message(
             track_leave(ed.hwnd);
         }
         WM_LBUTTONUP => {
-            if ed.drag.take().is_some() {
+            if end_drag(ed) {
                 post.release_capture = true;
                 let (x, y) = lp_xy(lparam);
                 let hit = hit_test(ed, x, y);
@@ -3753,8 +3773,24 @@ fn handle_ui_message(
                 let _ = paint(ed);
             }
         }
+        WM_CHAR => {
+            if let Some(c) = char::from_u32(wparam.0 as u32) {
+                if c != '\u{1b}' && (ed.input.is_some() || c == '\t') {
+                    editor_key(ed, c);
+                    let _ = paint(ed);
+                }
+            }
+        }
         WM_KEYDOWN => {
+            if wparam.0 == 0x2E && ed.input.is_some() {
+                editor_key(ed, '\u{7f}');
+                let _ = paint(ed);
+            }
             if wparam.0 == 0x1B {
+                if editor_key(ed, '\u{1b}') {
+                    let _ = paint(ed);
+                    return (None, post);
+                }
                 let o = finish(ed, false);
                 post.hide = true;
                 post.release_capture = true;
@@ -3826,7 +3862,7 @@ unsafe extern "system" fn wndproc(
         }
         let is_ui = matches!(
             msg,
-            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_KEYDOWN | WM_CLOSE | WM_MOUSELEAVE
+            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_CHAR | WM_KEYDOWN | WM_CLOSE | WM_MOUSELEAVE
         );
         if !is_ui {
             return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -4264,7 +4300,7 @@ mod tests {
             if sel == RegionKey::Music {
                 assert_eq!(
                     lyric_ids,
-                    vec!["toolbar.music.lyrics.minus", "toolbar.music.lyrics.plus"]
+                    vec!["toolbar.music.lyrics.value", "toolbar.music.lyrics.minus", "toolbar.music.lyrics.plus"]
                 );
             } else {
                 assert!(
@@ -4312,7 +4348,7 @@ mod tests {
         assert!(hit_by(&hits, "toolbar.music.lyrics.plus").disabled);
         assert!(!hit_by(&hits, "toolbar.music.lyrics.minus").disabled);
         assert_eq!(hit_by(&hits, "toolbar.music.lyrics.plus").value.as_deref(), Some("7 条"));
-        assert_eq!(build_hits(&ed).iter().filter(|h| h.id.contains("lyrics")).count(), 2);
+        assert_eq!(build_hits(&ed).iter().filter(|h| h.id.contains("lyrics")).count(), 3);
 
         // a stray lyric action on another region never touches music
         let before = ed.draft.regions.music.lyric_lines;
@@ -4322,7 +4358,7 @@ mod tests {
         assert_eq!(build_hits(&ed).iter().filter(|h| h.id.contains("lyrics")).count(), 0);
         // selecting music again brings the stepper back with the same value
         dispatch(&mut ed, &Act::Toolbar(RegionKey::Music, Ctl::ShadowToggle));
-        assert_eq!(build_hits(&ed).iter().filter(|h| h.id.contains("lyrics")).count(), 2);
+        assert_eq!(build_hits(&ed).iter().filter(|h| h.id.contains("lyrics")).count(), 3);
         assert_eq!(
             hit_by(&build_hits(&ed), "toolbar.music.lyrics.plus").value.as_deref(),
             Some("7 条")
@@ -4485,6 +4521,7 @@ mod tests {
             // no overlap of top-row buttons with the title block at 1024 too
             assert!(b.restore.x > b.rect.x + 200.0);
             assert!(b.opacity.minus.r() <= b.opacity.plus.x);
+            assert!(b.opacity.rect.r() + 56.0 <= b.delay.rect.x);
             assert!(b.delay.minus.r() <= b.delay.plus.x);
         }
     }
@@ -4603,6 +4640,8 @@ mod tests {
             popover: None,
             drag: None,
             hover: None,
+            input: None,
+            folded: false,
             cursor: CursorKind::Arrow,
             name_w: [23.0; 4],
             render: None,
@@ -4610,6 +4649,100 @@ mod tests {
             categories_locked: false,
             _app: HWND::default(),
         }
+    }
+
+    #[test]
+    fn editor_input_avoids_dragged_region_and_restores_panel() {
+        let k = RegionKey::Npc;
+        let mut ed = test_editor(k);
+        let panel = bar_geom(&ed).rect;
+        start_drag(&mut ed, k, DragMode::Move, 300., 400.);
+        assert!(update_drag(&mut ed, 550., 760.));
+        assert!(dragging(&ed));
+        assert!(!build_hits(&ed).iter().any(|h| matches!(h.act, Act::Bottom(_))));
+        assert!(end_drag(&mut ed));
+        let card = region_rect(&ed, k);
+        assert!(ed.folded && overlaps(panel, card));
+        assert!(!overlaps(bar_geom(&ed).rect, card));
+        assert_eq!(hit_test(&ed, card.cx(), card.cy()).unwrap().act, Act::Move(k));
+        let tab = fold_rect(&ed, &bar_geom(&ed));
+        on_mouse_down(&mut ed, tab.cx(), tab.cy());
+        assert!(!ed.folded);
+        assert!(editor_key(&mut ed, '\t') && ed.folded);
+        let save = bar_geom(&ed).save;
+        assert!(matches!(on_mouse_down(&mut ed, save.cx(), save.cy()), Some(EditorOutcome::Saved(_))));
+    }
+
+    #[test]
+    fn editor_input_click_type_commit_and_cancel() {
+        let mut ed = test_editor(RegionKey::Music);
+        for (id, text) in [
+            ("toolbar.music.font.value", "43"),
+            ("toolbar.music.linger.value", "2.7"),
+            ("toolbar.music.lyrics.value", "6"),
+            ("editor.opacity.value", "83"),
+            ("editor.delay.value", "175"),
+        ] {
+            let rect = hit_by(&build_hits(&ed), id).rect;
+            on_mouse_down(&mut ed, rect.cx(), rect.cy());
+            assert!(ed.input.is_some(), "{id}");
+            for c in text.chars() { editor_key(&mut ed, c); }
+            editor_key(&mut ed, '\r');
+            assert!(ed.input.is_none());
+        }
+        assert_eq!(ed.draft.regions.music.font_size, 43.);
+        assert_eq!(ed.draft.regions.music.linger_ms, 2700);
+        assert_eq!(ed.draft.regions.music.lyric_lines, 6);
+        assert_eq!(ed.draft.opacity, 0.83);
+        assert_eq!(ed.draft.delay_ms, 175);
+        begin_number(&mut ed, Number::Delay);
+        for c in "2001\r".chars() { editor_key(&mut ed, c); }
+        assert!(ed.input.is_some());
+        assert!(editor_key(&mut ed, '\u{1b}'));
+        assert_eq!(ed.draft.delay_ms, 175);
+        begin_number(&mut ed, Number::Delay);
+        for c in "121\u{8}5".chars() { editor_key(&mut ed, c); }
+        let save = bar_geom(&ed).save;
+        match on_mouse_down(&mut ed, save.cx(), save.cy()) {
+            Some(EditorOutcome::Saved(cfg)) => assert_eq!(cfg.delay_ms, 125),
+            _ => panic!("expected a saved draft"),
+        }
+    }
+
+    #[test]
+    fn editor_input_popover_values_and_disabled_shadow() {
+        let k = RegionKey::Talk;
+        let mut ed = test_editor(k);
+        ed.draft.region_mut(k).shadow_enabled = true;
+        for (kind, field, text, expected) in [
+            (PopKind::Bg, Field::BgOpacity, "37", 0.37),
+            (PopKind::Shadow, Field::ShOpacity, "79", 0.79),
+            (PopKind::Shadow, Field::ShBlur, "11", 11.),
+            (PopKind::Shadow, Field::ShOffX, "-3.7", -3.7),
+            (PopKind::Shadow, Field::ShOffY, "2.4", 2.4),
+        ] {
+            ed.popover = None;
+            toggle_pop(&mut ed, k, kind);
+            let rect = hit_by(&build_hits(&ed), &format!("{}.value", field.id())).rect;
+            on_mouse_down(&mut ed, rect.cx(), rect.cy());
+            for c in text.chars() { editor_key(&mut ed, c); }
+            editor_key(&mut ed, '\r');
+            assert_eq!(field_value(ed.draft.region(k), field), expected);
+        }
+        let blur = hit_by(&build_hits(&ed), "shadowpop.blur.value").rect;
+        on_mouse_down(&mut ed, blur.cx(), blur.cy());
+        editor_key(&mut ed, '7');
+        let save = bar_geom(&ed).save;
+        match on_mouse_down(&mut ed, save.cx(), save.cy()) {
+            Some(EditorOutcome::Saved(cfg)) => assert_eq!(field_value(cfg.region(k), Field::ShBlur), 7.),
+            _ => panic!("expected save directly from popover"),
+        }
+        toggle_pop(&mut ed, k, PopKind::Shadow);
+        ed.draft.region_mut(k).shadow_enabled = false;
+        let hit = hit_by(&build_hits(&ed), "shadowpop.blur.value").clone();
+        assert!(hit.disabled);
+        on_mouse_down(&mut ed, hit.rect.cx(), hit.rect.cy());
+        assert!(ed.input.is_none());
     }
 
     #[test]

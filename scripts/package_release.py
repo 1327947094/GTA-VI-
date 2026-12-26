@@ -98,6 +98,9 @@ def main() -> int:
         ("docs/快速开始.txt", "快速开始.txt"),
     ):
         items.append((ROOT / name, arc_name))
+    dsp = ROOT / "bin/veyra_dsp.dll"
+    if dsp.is_file():
+        items.append((dsp, "VeyraSub/bin/veyra_dsp.dll"))
     for directory in ("assets", "docs", "licenses", "tests"):
         items.extend(collect_tree(ROOT / directory))
     runtime_items = collect_tree(ROOT / "runtime")

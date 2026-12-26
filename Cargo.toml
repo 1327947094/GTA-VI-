@@ -8,6 +8,11 @@ license = "GPL-3.0-or-later"
 # windowed desktop app (`veyrasub`). Don't auto-discover bins.
 autobins = false
 
+[lib]
+name = "veyra_dsp"
+path = "src/dsp.rs"
+crate-type = ["cdylib"]
+
 [[bin]]
 name = "veyrasub-core"
 path = "src/main.rs"

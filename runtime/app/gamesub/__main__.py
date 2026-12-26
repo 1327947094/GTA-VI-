@@ -1,7 +1,15 @@
 import argparse,json
+import os
+import sys
 from pathlib import Path
 from dataclasses import asdict
 from .config import Config
+
+# audio imports NumPy. Configure BLAS before it allocates a thread pool for
+# each loaded backend. Recognition already parallelizes across channels.
+if 'veyra-worker' in sys.argv[1:]:
+    os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+
 from .audio import device_id
 
 

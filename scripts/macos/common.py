@@ -31,6 +31,8 @@ APP_BUNDLE = "VeyraSub.app"
 BUNDLE_ID = "com.veyrasub.app"
 BUNDLE_EXECUTABLE = "veyrasub"
 CORE_EXECUTABLE = "veyrasub-core"
+DSP_LIBRARY = "libveyra_dsp.dylib"
+DSP_PATH = "Contents/Frameworks/" + DSP_LIBRARY
 MIN_MACOS = "14.4"
 TARGET_TRIPLE = "aarch64-apple-darwin"
 ARCHIVE_NAME_TEMPLATE = "VeyraSub-{version}-macos-arm64.zip"
@@ -322,6 +324,7 @@ def macho_architectures(head: bytes):
 
 #: Binaries inside the bundle that must be arm64 Mach-O.
 REQUIRED_ARM64_MACHO = (
+    DSP_PATH,
     "Contents/MacOS/veyrasub",
     "Contents/MacOS/veyrasub-core",
     "Contents/Resources/runtime/bin/python3.12",

@@ -75,6 +75,7 @@ JUNK_SUFFIXES = (".pyc", ".pyo", ".log", ".tmp", ".part")
 
 #: Files that must exist in every release bundle, relative to the bundle root.
 REQUIRED_ALWAYS = (
+    common.DSP_PATH,
     "Contents/MacOS/veyrasub",
     "Contents/MacOS/veyrasub-core",
     "Contents/Info.plist",
@@ -92,6 +93,7 @@ REQUIRED_RUNTIME = (
     "Contents/Resources/runtime/app/gamesub/__init__.py",
     "Contents/Resources/runtime/app/gamesub/__main__.py",
     "Contents/Resources/runtime/app/gamesub/veyra_worker.py",
+    "Contents/Resources/runtime/app/gamesub/rust_dsp.py",
     "Contents/Resources/runtime/lib/python3.12/site-packages/" + common.PTH_NAME,
     # bundled native libraries the worker's audio imports need
     "Contents/Resources/runtime/lib/python3.12/site-packages/_sounddevice_data/portaudio-binaries/libportaudio.dylib",

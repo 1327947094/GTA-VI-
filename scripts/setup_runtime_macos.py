@@ -410,7 +410,7 @@ def resolve_gamesub_src(explicit=None) -> Path:
         )
     if not src.is_dir():
         raise RuntimeError("gamesub source is not a directory: %s" % src)
-    for name in ("__init__.py", "__main__.py", "veyra_worker.py"):
+    for name in ("__init__.py", "__main__.py", "veyra_worker.py", "rust_dsp.py"):
         if not (src / name).is_file():
             raise RuntimeError("gamesub source %s is missing %s" % (src, name))
     return src

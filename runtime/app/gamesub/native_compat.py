@@ -195,6 +195,14 @@ def time_median21(spectrum):
     """Nearest-edge median along time, with the same result on earlier runtimes."""
     lib = _load_library()
     if not hasattr(lib, 'gs_time_median21') or spectrum.dtype != np.float64:
+        if (lib is None and spectrum.dtype == np.float64 and spectrum.ndim == 2
+                and spectrum.size and np.isfinite(spectrum).all()):
+            from . import rust_dsp
+            filtered = rust_dsp.median21(spectrum)
+            if filtered is not None:
+                return filtered
+            from .police_landmark_fast import rolling_median21
+            return rolling_median21(np.ascontiguousarray(spectrum))
         from scipy.ndimage import median_filter
         return median_filter(spectrum, size=(1, 21), mode='nearest')
     s = np.ascontiguousarray(spectrum)

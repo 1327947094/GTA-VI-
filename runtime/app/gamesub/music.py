@@ -43,6 +43,9 @@ class MusicTracker(Tracker):
     # either a direct confirmation or a wide local re-anchor.  The 8..12 s
     # product window is centred at 10 s.
     SUPPORT_GRACE = 10.0
+    # A confirmed dispatch can mask music. It never confirms the song itself.
+    POLICE_GRACE = 12.0
+    MASKED_LIMIT = 22.0
     # If a same-song candidate is already pending at the support boundary,
     # give it one extra window to finish the normal confirmation instead of
     # flashing the old lyrics off and straight back on.
@@ -59,6 +62,7 @@ class MusicTracker(Tracker):
         # applied in _lock() and update().
         super().__init__(replace(cfg, coast=12., track_memory=5.))
         self.last_confirmed_at = None
+        self.police_at = None
         self.silence_since = None
         self.after_silence = False
         self.unmatched_since = None
@@ -119,9 +123,9 @@ class MusicTracker(Tracker):
     def _update_continuous(self, evidence, now, continuity):
         """Hold a confirmed song while captured audio is continuously playing.
 
-        Missing evidence is bridged only for SUPPORT_GRACE since the latest
-        acoustic confirmation; the Engine fills that gap with wide local
-        re-anchors.  A new song still replaces the old one as soon as super()
+        Confirmed police traffic can extend SUPPORT_GRACE up to MASKED_LIMIT.
+        The Engine keeps searching for local re-anchors during that gap.
+        A new song still replaces the old one as soon as super()
         confirms its lock; the natural song end and the 30 s confirmation
         bound also apply.
         """
@@ -170,12 +174,15 @@ class MusicTracker(Tracker):
         # extra window to confirm rather than flashing off at the boundary.
         if holding and playing:
             elapsed = now-self.last_confirmed_at
-            if elapsed >= self.SUPPORT_GRACE:
+            grace = self.SUPPORT_GRACE
+            if self.police_at is not None and self.last_confirmed_at < self.police_at <= now:
+                grace = min(self.MASKED_LIMIT, self.police_at-self.last_confirmed_at+self.POLICE_GRACE)
+            if elapsed >= grace:
                 pending_same = (self.candidate is not None and self.hits >= 1
                                 and bool(old.audio_id)
                                 and self.candidate.audio_id == old.audio_id)
                 if not (pending_same
-                        and elapsed < self.SUPPORT_GRACE+self.SAME_SONG_GRACE):
+                        and elapsed < min(self.MASKED_LIMIT, grace+self.SAME_SONG_GRACE)):
                     self.reason = 'unsupported'
                     self.line = Timeline('LOST')
                     return self.line

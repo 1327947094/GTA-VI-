@@ -567,6 +567,8 @@ class SequenceChannel(PriorityVerifyChannel):
                                 setattr(published,k,getattr(lane['display'],k))
                             snapshots.append((lane['slot'],lane['token'],published))
                         self.published_lanes=snapshots
+                        for _, _, display in snapshots:
+                            self._record_police_lock(display.line)
                         self.published=snapshots[-1][2]
                         self.anchor=lanes[-1]['engine'].tracker.anchor;self.evidence_at=w.end
                     self.cv.notify_all()

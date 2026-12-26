@@ -35,7 +35,7 @@ Build VeyraSub for Apple Silicon and create dist/VeyraSub.app, sign it ad-hoc
 and package dist/VeyraSub-<version>-macos-arm64.zip + SHA256SUMS-macos-arm64.txt.
 
 Steps (each printed as "==> ..."):
-  1 build     cargo build --release --target aarch64-apple-darwin --bin veyrasub --bin veyrasub-core
+  1 build     cargo build --release --target aarch64-apple-darwin --lib --bin veyrasub --bin veyrasub-core
   2 runtime   use an existing macOS runtime (runtime/ or runtime-macos/), or run
               scripts/setup_runtime_macos.py --dest runtime-macos when none exists
   3 assemble  build dist/VeyraSub.app (Contents/MacOS, Resources/{assets,docs,licenses}, runtime, Info.plist, icon)
@@ -138,7 +138,7 @@ note "version $VERSION; project $ROOT; output $DIST_DIR"
 if [ "$SKIP_BUILD" = "1" ]; then
     step "build: skipped (--skip-build); using $RELEASE_DIR"
 else
-    step "build: cargo build --release --target $TARGET_TRIPLE --bin veyrasub --bin veyrasub-core"
+    step "build: cargo build --release --target $TARGET_TRIPLE --lib --bin veyrasub --bin veyrasub-core"
     command -v cargo >/dev/null 2>&1 || die "cargo not found. Install Rust via rustup: https://rustup.rs (stable, >= 1.85 for edition 2024)."
     command -v rustc >/dev/null 2>&1 || die "rustc not found. Install Rust via rustup: https://rustup.rs"
     if ! xcode-select -p >/dev/null 2>&1; then
@@ -168,12 +168,12 @@ $TARGET_TRIPLE
     if [ "$SKIP_RUNTIME" = "0" ] && [ -z "$RUNTIME_DIR" ] && [ ! -f "$ROOT/runtime/runtime-ready.json" ] && [ ! -f "$ROOT/runtime-macos/runtime-ready.json" ]; then
         note "no runtime yet: it is prepared after the cargo build (step 1 below)"
     fi
-    ( cd "$ROOT" && cargo build --release --target "$TARGET_TRIPLE" --bin veyrasub --bin veyrasub-core )
-    note "built: $RELEASE_DIR/veyrasub and $RELEASE_DIR/veyrasub-core"
+    ( cd "$ROOT" && cargo build --release --target "$TARGET_TRIPLE" --lib --bin veyrasub --bin veyrasub-core )
+    note "built: veyrasub, veyrasub-core and libveyra_dsp.dylib in $RELEASE_DIR"
 fi
-for binary in veyrasub veyrasub-core; do
+for binary in veyrasub veyrasub-core libveyra_dsp.dylib; do
     if [ ! -f "$RELEASE_DIR/$binary" ]; then
-        die "missing built binary $RELEASE_DIR/$binary. Run without --skip-build, or run: cargo build --release --target $TARGET_TRIPLE --bin veyrasub --bin veyrasub-core"
+        die "missing built binary $RELEASE_DIR/$binary. Run without --skip-build, or run: cargo build --release --target $TARGET_TRIPLE --lib --bin veyrasub --bin veyrasub-core"
     fi
 done
 
@@ -227,6 +227,26 @@ if [ "$SKIP_SIGN" = "1" ]; then
 else
     step "ad-hoc sign (inside-out; no Developer ID, no hardened runtime, no notarization)"
     "$PYTHON" "$SCRIPT_DIR/macos/codesign.py" --app "$APP"
+    if [ "$SKIP_RUNTIME" = "0" ]; then
+        step "probe bundled arm64 DSP from the signed worker runtime"
+        VEYRASUB_RUST_DSP=1 "$APP/Contents/Resources/runtime/bin/python3" -I -B - <<'PY'
+import numpy as np
+from gamesub import rust_dsp
+if rust_dsp.library() is None:
+    raise SystemExit("Bundled DSP library failed to load")
+x = np.arange(32, dtype=np.float64).reshape(1, -1)
+if not np.array_equal(rust_dsp.median21(x), x):
+    raise SystemExit("Bundled DSP median check failed")
+rows = np.array([1024, 1025, 1026], dtype=np.uint32)
+times = np.arange(3, dtype=np.int64)
+pairs = [(0, 0), (1, 1), (2, 2)]
+result = rust_dsp.rank(rows, times + 1, times, 10, 3, 3, pairs)
+center = (1 << 32) + (1 << 31)
+expected = [center - 1, center, center + 1]
+if result != (expected, {k: set(pairs) for k in expected}):
+    raise SystemExit("Bundled DSP ranking check failed")
+PY
+    fi
 fi
 
 # ---------------------------------------------------------------- 5 package

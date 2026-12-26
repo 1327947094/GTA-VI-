@@ -7,6 +7,7 @@ keeps its original fingerprint signature.
 """
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import json
 import hashlib
 from math import log1p
@@ -23,6 +24,8 @@ from .vendor import stft
 from .vendor.landmark import landmarks2hashes
 from .spectral_templates import SHORT_SECONDS, verify as verify_spectral
 from .waveform_templates import FilteredReference
+
+STREAM_POSTINGS_BYTES = 256 * 1024**2
 
 
 @dataclass(frozen=True)
@@ -309,6 +312,8 @@ class TargetLibrary(Library):
         self.references = references
         self.spectral_references = None
         self.posting_index = posting_index
+        self._posting_file = None
+        self._read_run = None
         self.track_postings = getattr(posting_index, 'track_postings', None)
         self.raw = TargetExtractor(cfg.rate, cfg.density, 'raw')
         self.target = TargetExtractor(cfg.rate, cfg.density, self.options.extraction)
@@ -326,6 +331,9 @@ class TargetLibrary(Library):
 
     def close(self):
         try:
+            if self._posting_file is not None:
+                self._read_run.cache_clear()
+                self._posting_file.close()
             try:
                 if self.spectral_references is not None:
                     self.spectral_references.close()
@@ -465,12 +473,88 @@ class TargetLibrary(Library):
             for t, h in rows:
                 query[int(h)].add(int(t))
 
+    def _packed_rows(self, starts, sizes, ends, owners):
+        packed = self.posting_index.packed
+        if not isinstance(packed, np.memmap) or packed.nbytes < STREAM_POSTINGS_BYTES:
+            return packed[np.arange(ends[-1]) + (starts + sizes - ends)[owners]]
+        # Random vector indexing eventually faults most of the police index
+        # into the worker's working set. Read just the capped runs instead.
+        # This library and file cursor belong to one recognition thread.
+        if self._read_run is None:
+            stream = self._posting_file = open(packed.filename, 'rb', buffering=0)
+            base, width, length = packed.offset, packed.itemsize, len(packed)
+
+            @lru_cache(maxsize=min(8192, (16 * 1024**2) // (width * max(1, self.posting_index.cap))))
+            def read_run(start, size):
+                if start < 0 or start + size > length:
+                    raise ValueError('Invalid police posting range')
+                stream.seek(base + start * width)
+                data = stream.read(size * width)
+                if len(data) != size * width:
+                    raise ValueError('Truncated police posting index')
+                return data
+
+            self._read_run = read_run
+        runs = (self._read_run(start, size) for start, size in zip(starts.tolist(), sizes.tolist()) if size)
+        return np.frombuffer(b''.join(runs), dtype=packed.dtype)
+
+    def _packed_candidates(self, query, minimum_votes):
+        """Batch the capped posting lookups while retaining query and tie order."""
+        from . import rust_dsp
+        index = self.posting_index
+        pairs = [(h, t) for h, times in query.items() if 0 <= h < len(index.counts)
+                 for t in times]
+        if not pairs:
+            return [], {}, {}
+        hashes, times = np.asarray(pairs, dtype=np.int64).T
+        starts = index.offsets[hashes].astype(np.int64)
+        sizes = index.offsets[hashes+1].astype(np.int64) - starts
+        sizes[index.counts[hashes] > index.cap] = 0
+        if np.any(sizes < 0) or np.any(sizes > index.cap):
+            raise ValueError('Invalid capped police posting range')
+        ends = sizes.cumsum()
+        if not ends[-1]:
+            return [], {}, {}
+        # Each query time owns a contiguous run, including repeated hashes.
+        owners = None
+        if not isinstance(index.packed, np.memmap) or index.packed.nbytes < STREAM_POSTINGS_BYTES:
+            owners = np.repeat(np.arange(len(pairs)), sizes)
+        rows = self._packed_rows(starts, sizes, ends, owners)
+        ranked = rust_dsp.rank(rows, ends, times, index.frame_bits, minimum_votes,
+                               self.options.offset_limit, pairs)
+        if ranked is not None:
+            chosen, hits = ranked
+            return chosen, hits, dict(zip(hashes.tolist(), sizes.tolist())) if chosen else {}
+        from .police_landmark_fast import eligible_offsets
+        if owners is None:
+            owners = np.repeat(np.arange(len(pairs)), sizes)
+        tracks = rows >> index.frame_bits
+        keys = ((tracks.astype(np.int64) << 32) + (1 << 31)
+                + (rows & index.frame_mask) - times[owners])
+        centers, upper = eligible_offsets(np.sort(keys), minimum_votes)
+        order = np.argsort(-upper, kind='stable')[:self.options.offset_limit]
+        chosen = centers[order].tolist()
+        if not chosen:
+            return [], {}, {}
+        hits = {center: set() for center in chosen}
+        allowed = np.zeros(self.track_slots, dtype=bool)
+        allowed[centers[order] >> 32] = True
+        for i in np.flatnonzero(allowed[tracks]):
+            key = int(keys[i])
+            for center in (key-1, key, key+1):
+                if center in hits:
+                    hits[center].add(pairs[owners[i]])
+        return chosen, hits, dict(zip(hashes.tolist(), sizes.tolist()))
+
     def _candidates(self, query, duration, *, short_rescue=False, early=False):
         from .native_compat import target_candidates
+        from .compact_postings import CompactPostings
         minimum_votes = 4 if short_rescue else self.options.candidate_votes
         retrieved = (target_candidates(query, self.posting_index,
                      minimum_votes, self.options.offset_limit)
                      if self.posting_index is not None else None)
+        if retrieved is None and type(self.posting_index) is CompactPostings:
+            retrieved = self._packed_candidates(query, minimum_votes)
         if retrieved is not None:
             chosen, hits_by_center, row_counts = retrieved
             weights = {h: (1+log1p(self.cfg.max_postings/(1+count))
@@ -667,11 +751,12 @@ class TargetLibrary(Library):
         if expected is None:
             return Evidence(found, ambiguous=self.last_diagnostics['ambiguous'], can_lock=can_lock)
         aid, position = expected
+        # An independently verified continuation needs no switch election.
+        if found and found.audio_id == aid and abs(found.offset_seconds-position) < self.cfg.jump:
+            return Evidence(found, found, can_lock=can_lock)
         # Preserve the original switch safeguards: extra target hashes may
         # discover a track, but cannot bypass fresh/distinct switch evidence.
         original = super().evidence(y, end, expected, elapsed)
-        if found and found.audio_id == aid and abs(found.offset_seconds-position) < self.cfg.jump:
-            return Evidence(found, found, can_lock=can_lock)
         if found:
             consistent = (original.discovery is not None
                 and original.discovery.audio_id == found.audio_id

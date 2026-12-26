@@ -84,6 +84,17 @@ class LocalReanchorTest(unittest.TestCase):
         self.assertIs(engine.tracker.line, engine.tracker.anchor)
         self.assertIs(engine.d.line, line)
 
+    def test_stereo_reanchor_receives_one_full_length_audio_view(self):
+        engine, lib, _ = self._locked_engine()
+        samples = tone()
+        checked = []
+        def check_view(audio_id, end, projected, radius, y):
+            np.testing.assert_array_equal(y, samples)
+            checked.append(end)
+        lib.route = check_view
+        engine.step(np.column_stack((np.zeros_like(samples), samples)), 5.)
+        self.assertEqual(checked, [5.])
+
     def test_normal_continuation_skips_wide_search(self):
         engine, lib, _ = self._locked_engine()
         lib.answer = Evidence(continuation=Match("song-a", 7.6, 5.0, 0.9, 10, 0, 0.1))

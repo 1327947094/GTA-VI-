@@ -69,6 +69,7 @@ def fixture(*, with_links=True, signed=True, version="0.6.1"):
         "Contents/Info.plist": common.info_plist_bytes(version),
         "Contents/MacOS/veyrasub": arm,
         "Contents/MacOS/veyrasub-core": arm,
+        common.DSP_PATH: arm,
         "Contents/Resources/AppIcon.icns": b"icns-fake",
         "Contents/Resources/assets/fonts/NotoSansSC-VF.ttf": b"font-bytes",
         "Contents/Resources/assets/icons/app-512.png": b"png-bytes",
@@ -82,6 +83,7 @@ def fixture(*, with_links=True, signed=True, version="0.6.1"):
         "Contents/Resources/runtime/app/gamesub/__init__.py": b"",
         "Contents/Resources/runtime/app/gamesub/__main__.py": b"",
         "Contents/Resources/runtime/app/gamesub/veyra_worker.py": b"",
+        "Contents/Resources/runtime/app/gamesub/rust_dsp.py": b"",
         "Contents/Resources/runtime/app/gamesub/continuity.py": b"",
         PTH_REL: b"../../../app\n",
         sp + "numpy/__init__.py": b"",
@@ -517,6 +519,13 @@ class ZipAuditTests(Tmp):
             problems = self.mutated(remove={bname(rel)})
             self.assertTrue(any(("missing required file: " + rel) in p for p in problems), (rel, problems))
 
+    def test_dsp_and_worker_are_audited(self):
+        for rel in (common.DSP_PATH, "Contents/Resources/runtime/app/gamesub/rust_dsp.py"):
+            problems = self.mutated(remove={bname(rel)})
+            self.assertTrue(any("missing required file: " + rel in p for p in problems), problems)
+        problems = self.mutated(replace={bname(common.DSP_PATH): macho(X86_64)})
+        self.assertTrue(any("no arm64 slice" in p and common.DSP_PATH in p for p in problems), problems)
+
     def test_macho_architecture_rules(self):
         problems = self.mutated(replace={bname("Contents/MacOS/veyrasub-core"): macho(X86_64)})
         self.assertTrue(any("no arm64 slice" in p and "veyrasub-core" in p for p in problems), problems)
@@ -804,6 +813,7 @@ class AssembleTests(Tmp):
         release.mkdir()
         (release / "veyrasub").write_bytes(macho())
         (release / "veyrasub-core").write_bytes(macho())
+        (release / common.DSP_LIBRARY).write_bytes(macho())
         runtime_files, runtime_links = self.runtime_fixture(with_links=LINKS_OK)
         # junk inside the runtime source must never reach the bundle
         runtime_files["app/gamesub/__pycache__/stale.pyc"] = b"junk"
@@ -813,6 +823,9 @@ class AssembleTests(Tmp):
         app, logs = self.assemble(dist, release, runtime)
 
         resources = app / "Contents/Resources"
+        self.assertEqual((app / common.DSP_PATH).read_bytes(), macho())
+        import codesign
+        self.assertIn(app / common.DSP_PATH, codesign.collect_macho_files(app))
         self.assertTrue((app / "Contents/MacOS/veyrasub").is_file())
         self.assertEqual((app / "Contents/MacOS/veyrasub").read_bytes(), macho())
         if os.name == "posix":
@@ -882,6 +895,7 @@ class AssembleTests(Tmp):
         release.mkdir()
         (release / "veyrasub").write_bytes(macho())
         (release / "veyrasub-core").write_bytes(macho())
+        (release / common.DSP_LIBRARY).write_bytes(macho())
         runtime_files, runtime_links = self.runtime_fixture(with_links=False, platform="win32-x64")
         runtime = write_tree(self.tmp, runtime_files, {}, root_name="win-runtime")
         problems = assemble_module.runtime_problems(runtime)
@@ -905,6 +919,14 @@ class AssembleTests(Tmp):
         self.assertTrue((app / "Contents/MacOS/veyrasub").is_file())
         self.assertFalse((app / "Contents/Resources/runtime").exists())
         self.assertTrue(any("runtime: skipped" in line for line in logs), logs)
+
+    def test_stale_runtime_missing_dsp_bridge(self):
+        import assemble as assemble_module
+        files, _ = self.runtime_fixture(with_links=False)
+        del files["app/gamesub/rust_dsp.py"]
+        runtime = write_tree(self.tmp, files, {}, root_name="stale-runtime")
+        problems = assemble_module.runtime_problems(runtime)
+        self.assertTrue(any("rust_dsp.py" in problem for problem in problems), problems)
 
     def test_runtime_problems_on_workspace_runtime(self):
         import assemble as assemble_module

@@ -300,6 +300,30 @@ class MusicContinuityTest(unittest.TestCase):
         self.assertEqual(self.tracker.line.audio_id, audio_id)
         return self.tracker.line
 
+    def test_dispatch_only_bridges_an_existing_song_for_a_bounded_time(self):
+        self.lock()
+        self.tracker.police_at = 9.0
+        self.tracker.update(Evidence(), 12.5, continuity=self.playing)
+        self.assertEqual(self.tracker.line.audio_id, "song-a")
+        self.assertEqual(self.tracker.last_confirmed_at, 2.5)
+        self.tracker.police_at = 19.0
+        self.tracker.update(Evidence(), 24.25, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOCKED")
+        self.tracker.update(Evidence(), 24.5, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOST")
+        self.tracker.police_at = 25.0
+        self.tracker.update(Evidence(), 25.0, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOST")
+
+    def test_dispatch_does_not_block_switch_or_extend_next_song(self):
+        self.lock()
+        self.tracker.police_at = 9.0
+        for now in (13., 13.5):
+            self.tracker.update(hit(now, now-13., "song-b"), now, continuity=self.playing)
+        self.assertEqual(self.tracker.line.audio_id, "song-b")
+        self.tracker.update(Evidence(), 23.5, continuity=self.playing)
+        self.assertEqual(self.tracker.line.state, "LOST")
+
     def test_continuous_playback_hides_after_support_grace(self):
         self.lock("song-a", 0.0)  # last confirmation 2.5, support grace ends 12.5
         for now in (3.0, 4.0, 5.0, 6.0, 8.0, 12.0):
